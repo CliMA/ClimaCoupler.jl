@@ -424,23 +424,16 @@ function Checkpointer.get_model_cache(sim::ClimaLandSimulation)
     return sim.integrator.p
 end
 
-function Checkpointer.restore_cache!(sim::ClimaLandSimulation, new_cache)
-    old_cache = Checkpointer.get_model_cache(sim)
-    comms_ctx = ClimaComms.context(sim.model.soil)
-    Checkpointer.restore!(
-        old_cache,
-        new_cache,
-        comms_ctx,
-        ignore = Set([
-            :dss_buffer_2d,
-            :dss_buffer_3d,
-            :scratch1,
-            :scratch2,
-            :scratch3,
-            :sfc_scratch,
-            :subsfc_scratch,
-        ]),
-    )
+function Checkpointer.get_cache_ignore(::ClimaLandSimulation)
+    return Set([
+        :dss_buffer_2d,
+        :dss_buffer_3d,
+        :scratch1,
+        :scratch2,
+        :scratch3,
+        :sfc_scratch,
+        :subsfc_scratch,
+    ])
 end
 
 ## Extend functions for land-specific flux calculation

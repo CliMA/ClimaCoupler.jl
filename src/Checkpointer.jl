@@ -170,7 +170,13 @@ A vector of objects from the cache. Elements may reference the same underlying
 data if they share object IDs. The order of the objects in the vector is
 determined by `CacheIterator`.
 """
-function get_model_cache_to_checkpoint(sim::Interfacer.AbstractAtmosSimulation)
+function get_model_cache_to_checkpoint(
+    sim::Union{
+        Interfacer.AbstractAtmosSimulation,
+        Interfacer.AbstractLandSimulation,
+        Interfacer.AbstractImplicitFluxSimulation,
+    },
+)
     atmos_cache_itr = CacheIterator(sim)
     cache_vec = [] # Elements of the vector can be any type
     # Keep track of the object ID and its index in the vector while iterating
@@ -222,6 +228,41 @@ Replace the cache in `sim` with `new_cache`.
 Component models can define new methods for this to change how cache is restored.
 """
 function restore_cache!(sim::Interfacer.AbstractComponentSimulation, new_cache)
+    return nothing
+end
+
+"""
+    restore_cache!(
+        sim::Union{
+            Interfacer.AbstractAtmosSimulation,
+            Interfacer.AbstractLandSimulation,
+            Interfacer.AbstractImplicitFluxSimulation,
+        },
+        cache_vec,
+    )
+
+Restore the cache of `sim` using `cache_vec` saved from
+`checkpoint_model_cache`.
+
+The cache of these simulations is saved as a vector of objects instead of being
+saved as the entire cache, as is done for the other models. This reduces the
+file size of the saved cache. See `checkpoint_model_cache` and
+`get_model_cache_to_checkpoint` for more information on how the cache is saved.
+"""
+function restore_cache!(
+    sim::Union{
+        Interfacer.AbstractAtmosSimulation,
+        Interfacer.AbstractLandSimulation,
+        Interfacer.AbstractImplicitFluxSimulation,
+    },
+    cache_vec,
+)
+    comms_ctx = ClimaComms.context(get_model_prog_state(sim))
+    # This assumes that the traversals over the two caches are the same
+    for (i, obj_restored) in enumerate(CacheIterator(sim))
+        obj_saved = cache_vec[i]
+        restore!(obj_restored, obj_saved, comms_ctx; name = "", ignore = Set())
+    end
     return nothing
 end
 

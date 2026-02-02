@@ -557,15 +557,8 @@ function Checkpointer.get_model_cache(sim::BucketSimulation)
     return sim.integrator.p
 end
 
-function Checkpointer.restore_cache!(sim::BucketSimulation, new_cache)
-    old_cache = Checkpointer.get_model_cache(sim)
-    comms_ctx = ClimaComms.context(sim.model)
-    Checkpointer.restore!(
-        old_cache,
-        new_cache,
-        comms_ctx,
-        ignore = Set([:rc, :params, :dss_buffer_2d, :dss_buffer_3d]),
-    )
+function Checkpointer.get_cache_ignore(::BucketSimulation)
+    return Set([:rc, :params, :dss_buffer_2d, :dss_buffer_3d])
 end
 
 # Additional BucketSimulation getter methods for plotting debug fields

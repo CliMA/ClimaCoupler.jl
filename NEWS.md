@@ -4,6 +4,14 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Add land runoff to the ocean
+`FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
+subsurface) over the land area each coupling step and spreads it uniformly over the ocean
+surface as the coupler field `F_runoff`. `OceananigansSimulation` applies this as a freshwater
+flux alongside rain. Land models provide runoff through `Interfacer.get_field(sim, Val(:runoff))`,
+which defaults to `nothing` (no runoff). Coupler checkpoints written before this change have no
+`F_runoff` and cannot be restored.
+
 #### Concurrent and overlapped component stepping
 `step_concurrently` steps sea ice then ocean in a task of their own while the
 calling task steps land then atmosphere. Component models opt in to this with

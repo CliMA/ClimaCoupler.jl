@@ -4,6 +4,13 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Ocean subsurface reflectance and zero-allocation albedo updates
+`PrescribedOceanSimulation` caches `insolation_params` from
+`coupled_param_dict` and a `ClimaAtmos.RegressionFunctionAlbedo{FT}(; R_sub)`
+instance (`ocean_subsurface_reflectance = 0.007` by default), and
+`Interfacer.set_albedos!(::PrescribedOceanSimulation, t)` updates `p.α_direct`
+and `p.α_diffuse` in-place with zero heap allocations.
+
 #### Concurrent and overlapped component stepping
 `step_concurrently` steps sea ice then ocean in a task of their own while the
 calling task steps land then atmosphere. Component models opt in to this with

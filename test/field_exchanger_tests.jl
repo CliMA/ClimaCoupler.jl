@@ -1,4 +1,4 @@
-import Test: @test, @testset
+import Test: @test, @testset, @test_throws
 import ClimaCore as CC
 import ClimaCoupler: Interfacer, FieldExchanger, FluxCalculator
 import Thermodynamics.Parameters as TDP
@@ -257,6 +257,38 @@ for FT in (Float32, Float64)
         # Test that fractions updated correctly (ice and land unchanged, ocean updated)
         @test all(CC.Fields.field2array(ice_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
         @test all(CC.Fields.field2array(ocean_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
+
+        # Coupling steps after initialization update the fractions the same way
+        cs.step[] = 1
+        ocean_fraction .= FT(0)
+        FieldExchanger.update_surface_fractions!(cs)
+        @test all(CC.Fields.field2array(ice_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
+        @test all(CC.Fields.field2array(ocean_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
+        @test ice_fraction .+ ocean_fraction .+ land_fraction == ones(test_space)
+
+        # Without an ocean to take the residual, the fractions sum to less
+        # than 1, which the check at initialization (`step == 0`) reports
+        cs_bad = Interfacer.CoupledSimulation{FT}(
+            nothing,
+            coupler_fields,
+            nothing,
+            (Int(0), Int(1000)),
+            Int(200),
+            Ref(Int(0)),
+            Ref(0),
+            Ref(-1),
+            (; land_sim = DummyStub((; area_fraction = land_fraction))),
+            (;),
+            (;),
+            nothing,
+            nothing,
+            true,
+            Interfacer.SteppingSchedule(false, false),
+            (;),
+        )
+        @test_throws AssertionError FieldExchanger.update_surface_fractions!(cs_bad)
+        cs_bad.step[] = 1
+        @test isnothing(FieldExchanger.update_surface_fractions!(cs_bad))
     end
 
     @testset "test align_surface_fractions! hook" begin

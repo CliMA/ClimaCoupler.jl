@@ -4,6 +4,18 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Surface-fraction updates and cache restarts
+`FieldExchanger.update_surface_fractions!` and `OceananigansSimulation`'s
+`align_surface_fractions!` update the ice and ocean area fractions in place and
+check that the area fractions sum to 1 at initialization only, which removes
+two global reductions from each coupling step.
+
+`Checkpointer.restore!` sets mutable scalar `Ref`s in a model cache, such as
+the ClimaAtmos staleness flags, to their checkpointed values, which fixes
+`restart_cache` restarts that failed when a flag had changed. Existing cache
+checkpoints remain restorable. `Checkpointer` skips
+`ClimaComms.AbstractGraphContext` objects by type.
+
 #### Concurrent and overlapped component stepping
 `step_concurrently` steps sea ice then ocean in a task of their own while the
 calling task steps land then atmosphere. Component models opt in to this with

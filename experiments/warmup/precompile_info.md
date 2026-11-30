@@ -20,8 +20,6 @@ Julia 1.11 / CUDA 5.11 / ClimaCore 0.16.
   parallelism available is across processes, which is what `Pkg.precompile()` provides.
 * Within the 61-minute setup: inference 18.8 min, LLVM codegen 34.5 min. SnoopCompile sees
   inference only, so it misses the larger half; sampling C frames is needed to see codegen.
-* On a run this size `Profile.print` adds ~1 h of post-processing, and sampling correlated
-  with hangs when two heavy jobs ran concurrently, so the full-size timing runs did not sample.
 
 ## Package image size limit (~2 GiB)
 
@@ -89,16 +87,12 @@ the vertical level count `Nv` and quadrature size, not the number of horizontal 
 Several model selections are type parameters, so a warmup config that drifts from production
 yields an image the run cannot use, and the run silently recompiles.
 
-* `FLOAT_TYPE` and `topography` are set in the coupler config, not the atmosphere one, so a
-  standalone atmosphere workload defaulted to `Float32` and `Val{:NoWarp}`. The atmosphere
-  config replicates them, which means `check_config_drift.jl` cannot compare them against the
-  production *atmosphere* config -- it cross-checks them against the coupled config instead.
-* Production switched `orographic_gravity_wave` from `raw_topo` to `raw_topo_online` on
-  2026-10-02; the warmup config kept the old value for a month. Now caught by
-  `check_config_drift.jl`.
-* A fresh resolve under Julia 1.13 floated to ClimaCore 1.0.8, ClimaAtmos 0.42.18 and
-  ClimaLand 1.15.0 against CMIP's 1.0.5 / 0.42.17 / 1.14.1. Hence the manifest is seeded from
-  CMIP's, and `check_version_drift.jl` checks it stays so.
+* `FLOAT_TYPE` and `topography` are set in the coupler config; without them, a standalone
+  atmosphere workload defaults to `Float32` and `Val{:NoWarp}`. The atmosphere config
+  replicates them, and `check_config_drift.jl` checks them against the coupled config.
+* A fresh resolve of this environment can pick newer versions than `experiments/CMIP` (e.g.
+  ClimaCore 1.0.8 against 1.0.5), so the manifest is seeded from CMIP's and
+  `check_version_drift.jl` checks that the two agree.
 
 ## Build and run cost
 

@@ -27,7 +27,7 @@ rayleigh_sponge: true
 surface_setup: "PrescribedSurface"
 t_end: "600secs"
 time_varying_trace_gases: ["CO2", "O3"]
-toml: ["toml/amip_progedmf.toml"]   # resolved against pkgdir(ClimaCoupler) at run time
+toml: ["toml/amip_progedmf.toml"]   # relative to the repository root
 turbconv: "prognostic_edmfx"
 update_constrain_state_every: "step"
 viscous_sponge: true

@@ -50,6 +50,19 @@ following simulations, all with prognostic EDMF and integrated land:
 These simulation lengths are chosen with the goal of each simulation finishing
 within 14 hours of wallclock time, so they can successfully run overnight.
 
+The pipeline also has a WeatherBench-style 10-day forecast from 2020-01-01
+(`config/weather_configs/weatherbench_progedmf_<case>.yml`), alternating by night: 1-moment
+microphysics on even UTC days of the year, 0-moment on odd ones. For now it runs only in builds
+with `RUN_WEATHERBENCH` set (any value), because the 2020-01-01 initial conditions are not in the
+`wxquest_initial_conditions` artifact yet. Its wallclock time on the Clima node has not been
+measured (the 1-moment case takes 43,200 steps on one GPU).
+
+After the forecast, a CPU job scores it against ERA5, GPCP and IMERG. It uploads
+`weatherbench_report.pdf` and the scores `wxscores_<build>_<date>_<commit>.csv`. A `soft_fail`
+job then plots the scores of recent scheduled builds (`weatherbench_history.pdf`), downloading them
+with the Buildkite API (needs `BUILDKITE_API_TOKEN`). See
+[experiments/weatherbench/README.md](../experiments/weatherbench/README.md).
+
 This pipeline uses the main branches of many CliMA packages and its main goal is
 to monitor stability of coarse AMIP and CMIP simulations and to catch potential problems
 early. This pipeline is scheduled, but it can also be used to test out configuration changes
@@ -60,6 +73,9 @@ Two build environment variables are used for downstream testing:
   upstream changes. To use this, set this to an non-empty string.
 - `NEW_T_END`: set `t_end` of the coarse nightly AMIPs and CMIP, e.g. `96mins`.
   To use this, set this to a valid `t_end`.
+
+`RUN_WEATHERBENCH` (any value) runs the WeatherBench jobs, and `WEATHERBENCH_CASE` (`0m` or `1m`)
+chooses their case. `DOWNSTREAM_CI` also skips the WeatherBench jobs.
 
 > _Note:_  This configuration is under development and frequently changing.
 

@@ -4,6 +4,13 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Nightly WeatherBench-style forecast verification
+The nightly pipeline can run a 10-day forecast from 2020-01-01 with
+`config/weather_configs/weatherbench_progedmf_<case>.yml`, 1M on even and 0M on odd days of the year
+(opt-in with `RUN_WEATHERBENCH` until the initial conditions are in an artifact). It scores
+the forecast against ERA5, GPCP and IMERG (`experiments/weatherbench/`, verification data in the
+`era5_weatherbench_20200101_1deg` artifact) and plots the scores of recent nightly builds.
+
 #### Concurrent and overlapped component stepping
 `step_concurrently` steps sea ice then ocean in a task of their own while the
 calling task steps land then atmosphere. Component models opt in to this with

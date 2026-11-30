@@ -1,0 +1,25 @@
+# Settings for the nightly WeatherBench case, merged on top of
+# config/weather_configs/weatherbench_progedmf_<case>.yml by ci_config.jl.
+# Start date (2020-01-01 00Z) and length (10 days) come from those configs and must
+# match the verification data (artifact era5_weatherbench_20200101_1deg).
+
+# No machine paths: the ERA5 initial conditions come from the wxquest_initial_conditions
+# artifact if it has the start date, otherwise from the ClimaInitialConditions cache (see
+# `Input.resolve_era5_dir`). The artifact does not have 2020-01-01 yet (see README.md,
+# "Initial conditions").
+era5_initial_condition_dir: ~
+coupler_output_dir: "output"
+
+# Only the diagnostics that compute_scores.jl uses. `prup` (updraft precipitation, scored
+# against ERA5 convective precipitation) exists only with 0M and is left out, so that both
+# cases use this list.
+use_coupler_diagnostics: true # land fraction (sftlf) for the land/ocean scores
+extra_atmos_diagnostics:
+  # 00Z snapshots on model levels, interpolated to ERA5 pressure levels
+  - short_name: [ta, husv, ua, va, zg, pfull]
+    period: 1days
+    reduction_time: inst
+  # daily means (stamped at the start of the day)
+  - short_name: [pr, clt, lwp, iwp, prw, rsut, rlut, rsdt, rsds, rlds, rsus, rlus, hfls, hfss, tauu, tauv, ts, cape]
+    period: 1days
+    reduction_time: average

@@ -186,7 +186,7 @@ function FluxCalculator.compute_surface_fluxes!(
 end
 
 @testset "overlapped surfaces are skipped while frozen" begin
-    names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture)
+    names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture, :T_2m)
     names = (names..., map(Interfacer.slow_cache_name, names)...)
     csf = NamedTuple{names}(Tuple(zeros(3) for _ in names))
 

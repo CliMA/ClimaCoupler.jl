@@ -11,7 +11,7 @@ const REPO = normpath(joinpath(@__DIR__, "..", ".."))
 
 # Deviations we intend. Each key maps to the reason it differs; anything else is drift.
 const ATMOS_EXPECTED = Dict(
-    "initial_condition" => "WeatherModel needs an ERA5 artifact that is cluster-only; see README",
+    "initial_condition" => "WeatherModel needs an ERA5 artifact that is cluster-only",
     "t_end" => "the workload runs briefly",
     # The coupler applies these itself in `get_atmos_config_dict`, so a standalone
     # atmosphere workload has to replicate them or it caches the wrong types.
@@ -90,14 +90,8 @@ const PAIRS = [
     coupler_override_drift(atmos, coupled)
 
 Return `(key, why)` pairs where a value the atmosphere config replicates from the coupler
-disagrees with the coupled config.
-
-`drift` deliberately skips these keys: the coupler sets them itself, so the atmosphere
-config must differ from the *production atmosphere* config. That makes them invisible to
-the comparison above, which is how `FLOAT_TYPE` and `topography` once defaulted to
-`Float32` and `Val{:NoWarp}` in a standalone atmosphere workload. They are not free to be
-anything, though -- they have to agree with the coupled config, which is itself checked
-against production. So cross-check them here.
+disagrees with the coupled config. `drift` skips these keys, since they must differ from
+the production atmosphere config.
 """
 function coupler_override_drift(atmos, coupled)
     issues = Tuple{String, String}[]

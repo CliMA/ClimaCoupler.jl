@@ -13,10 +13,7 @@ const MANIFEST = "Manifest-v$(VERSION.major).$(VERSION.minor).toml"
 
 # Packages allowed to differ, with the reason. Only build-time tooling belongs here.
 const ALLOWED = Dict(
-    "PrecompileTools" =>
-        "a build-time tool that does not appear in the cached code, so the two " *
-        "environments may differ. Both must be >= 1.3 on Julia >= 1.12, where 1.2 " *
-        "caches no externally-owned code.",
+    "PrecompileTools" => "a build-time tool that does not appear in the cached code",
 )
 
 "Minimum version of each listed package, checked in both environments."

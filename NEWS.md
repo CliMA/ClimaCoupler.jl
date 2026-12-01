@@ -10,6 +10,25 @@ The moisture flux over sea ice, which the atmosphere already receives, becomes t
 the skin temperature charge the latent heat of sublimation, and the ice–ocean freshwater flux
 includes the sublimated mass.
 
+#### Concurrent and overlapped component stepping
+`step_concurrently` steps sea ice then ocean in a task of their own while the
+calling task steps land then atmosphere. Component models opt in to this with
+`Interfacer.is_overlapped`. This feature is meant to be used with multiple threads
+and on a GPU, though the savings are minimal on a single GPU due to shared compute.
+
+`overlap_slow_surfaces`, which requires `step_concurrently`, runs each ocean/sea
+ice step across the `k = dt_ocean / dt_cpl` coupling steps it spans rather than
+blocking on it within one. While that step is in flight the coupler holds the
+ocean and sea ice state it last read, so the atmosphere sees each ocean step
+`k − 1` coupling steps later (one step when `k = 1`).
+
+Both default to `false`. `CoupledSimulation` has a new `schedule` field, an
+`Interfacer.SteppingSchedule`, passed before `flux_accumulators`.
+
+`FluxAccumulator` divides its coupler-field sums by their own count,
+`n_coupler_steps`, so the push at initialization averages the two exchanges it
+follows rather than summing them.
+
 #### Average ClimaAtmos precipitation over the atmosphere steps of a coupling step
 The `liquid_precipitation` and `snow_precipitation` that `ClimaAtmosSimulation` passes to the surfaces
 are the mean over the atmosphere steps taken in one coupling step, not just the last value.
@@ -42,6 +61,18 @@ The nightly and weekly AMIP configs (0M and 1M ProgEDMF) use `dt: "180secs"` and
     removed; use `h_nh`/`h_sh` and `α_cold`/`α_melt`/`ΔT_melt`.
   - **Breaking:** the sea-ice cache gains `α_sfc` and `h_ice`, so cache checkpoints
     written before this change cannot be restored with `restart_cache = true`.
+
+#### Prescribed sea ice: hemispheric melt albedo and freezing-point start for new ice
+- [#2245](https://github.com/CliMA/ClimaCoupler.jl/pull/2245): `PrescribedIceSimulation`
+  changes its physics and its `IceSlabParameters` API.
+  - The melt albedo at `T_sfc = T_freeze` is set by hemisphere: `α_melt_nh = 0.55`
+    (melt ponds) for latitudes ≥ 0 and `α_melt_sh = 0.72` (wet snow, which largely
+    persists through the Antarctic summer) for latitudes < 0.
+  - Ice-free cells hold `T_bulk = T_base`, the freezing point of seawater, at
+    initialization and after each daily SIC update, so newly formed ice starts at
+    `T_sfc = T_base` instead of a stale or fallback temperature.
+  - **Breaking:** the `IceSlabParameters` field and keyword argument `α_melt` is replaced
+    by `α_melt_nh` and `α_melt_sh`.
 
 #### Move CI and the experiment environments to Julia 1.13 and CUDA 6
 Buildkite runs Julia 1.13.3, and the experiment environments ship `Manifest-v1.13.toml` instead of

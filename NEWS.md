@@ -4,6 +4,12 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Apply the sea-ice moisture flux to ClimaSeaIce
+The moisture flux over sea ice, which the atmosphere already receives, becomes the ClimaSeaIce
+`sublimation`: it removes snow and then ice, and deposition adds snow. The ice top heat flux and
+the skin temperature charge the latent heat of sublimation, and the ice–ocean freshwater flux
+includes the sublimated mass.
+
 #### Average ClimaAtmos precipitation over the atmosphere steps of a coupling step
 The `liquid_precipitation` and `snow_precipitation` that `ClimaAtmosSimulation` passes to the surfaces
 are the mean over the atmosphere steps taken in one coupling step, not just the last value.

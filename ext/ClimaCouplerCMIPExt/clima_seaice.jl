@@ -408,17 +408,11 @@ end
 Update the turbulent fluxes in the simulation using the values stored in the coupler fields.
 These include latent heat flux, sensible heat flux, momentum fluxes, and moisture flux.
 
-The input `fields` are per unit surface area of this model.
+The input `fields` are per unit surface area of this model. The moisture flux is the
+ClimaSeaIce `sublimation`.
 
-Note that currently the moisture flux has no effect on the sea ice model, which has
-constant salinity.
-
-A note on sign conventions:
-SurfaceFluxes and ClimaSeaIce both use the convention that a positive flux is an upward flux.
-No sign change is needed during the exchange, except for moisture/salinity fluxes:
-SurfaceFluxes provides moisture moving from atmosphere to ocean as a negative flux at the surface,
-and ClimaSeaIce represents moisture moving from atmosphere to ocean as a positive salinity flux,
-so a sign change is needed when we convert from moisture to salinity flux.
+SurfaceFluxes and ClimaSeaIce both use the convention that a positive flux is an upward flux,
+so no sign change is needed during the exchange.
 """
 function FluxCalculator.update_turbulent_fluxes!(sim::ClimaSeaIceSimulation, fields)
     if sim.remapping.use_exchange_grid
@@ -500,9 +494,11 @@ end
 
 Complete the ice top heat flux Field as the skin-balance net upward flux
 
-    Jᵃ = σϵTₛ⁴ − (1−α)SW↓ − ϵLW↓ + F_sh + F_lh
+    Jᵃ = σϵTₛ⁴ − (1−α)SW↓ − ϵLW↓ + F_sh + F_lh + ℒJᵛ
 
-The absorbed radiative part `−(1−α)SW↓ − ϵLW↓` is written in `update_sim!`.
+where `F_lh` carries the latent heat of vaporization, `ℒ` is the ice's latent heat of fusion,
+and `Jᵛ` is the ice model's `sublimation`. The absorbed radiative part
+`−(1−α)SW↓ − ϵLW↓` is written in `update_sim!`.
 This adds surface emission and the turbulent fluxes. At skin equilibrium
 `Jᵃ = Q_conductive`, so the Stefan residual vanishes; when `Tₛ` is capped at `T_melt`,
 the residual drives melt. On the exchange grid, each term arrives as
@@ -525,15 +521,17 @@ function compute_ice_top_heat_flux!(
     si_flux_heat = sim.ice.model.external_heat_fluxes.top
     if si_flux_heat isa OC.Field
         ℵ = OC.interior(sim.ice.model.ice_concentration, :, :, 1)
+        ℒ = sim.ice.model.phase_transitions.reference_latent_heat
+        Jᵛ = OC.interior(sim.ice.model.sublimation, :, :, 1)
         OC.interior(si_flux_heat, :, :, 1) .+=
-            ℵ .* (emission .+ remapped_F_lh .+ remapped_F_sh)
+            ℵ .* (emission .+ remapped_F_lh .+ remapped_F_sh .+ ℒ .* Jᵛ)
     end
     fill!(emission, 0)
     return nothing
 end
 
 function _update_ice_turbulent_fluxes_boundary!(sim::ClimaSeaIceSimulation, fields)
-    (; F_lh, F_sh, F_turb_ρτxz, F_turb_ρτyz) = fields
+    (; F_lh, F_sh, F_turb_ρτxz, F_turb_ρτyz, F_turb_moisture) = fields
     grid = sim.ice.model.grid
 
     # We only need to provide momentum fluxes if the sea ice model has dynamics
@@ -568,8 +566,10 @@ function _update_ice_turbulent_fluxes_boundary!(sim::ClimaSeaIceSimulation, fiel
         )
     end
 
+    Interfacer.remap!(sim.ice.model.sublimation, F_turb_moisture, sim.remapping)
+
     # Remap turbulent heat fluxes and complete
-    # Jᵃ = σϵT⁴ − (1−α)SW − ϵLW + F_sh + F_lh (radiative part from update_sim!).
+    # Jᵃ = σϵT⁴ − (1−α)SW − ϵLW + F_sh + F_lh + ℒJᵛ (radiative part from update_sim!).
     Interfacer.remap!(sim.remapping.scratch_field_oc1, F_lh, sim.remapping) # latent heat flux
     Interfacer.remap!(sim.remapping.scratch_field_oc2, F_sh, sim.remapping) # sensible heat flux
     remapped_F_lh = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
@@ -731,8 +731,8 @@ end
 
 Push the per-polygon ice turbulent fluxes currently held in
 `sim.remapping.ice_flux_state` into the ClimaSeaIce boundary conditions
-(momentum stresses when dynamics are active; complete top heat flux Jᵃ).
-The momentum stresses are per unit ice area; the heat flux is a grid-cell mean.
+(momentum stresses when dynamics are active; sublimation; complete top heat flux Jᵃ).
+The momentum stresses and the sublimation are per unit ice area; the heat flux is a grid-cell mean.
 """
 NVTX.@annotate function push_exchange_fluxes_to_ice!(sim::ClimaSeaIceSimulation)
     remapping = sim.remapping
@@ -756,6 +756,10 @@ NVTX.@annotate function push_exchange_fluxes_to_ice!(sim::ClimaSeaIceSimulation)
             remapping.scratch_field_oc2,
         )
     end
+
+    sublimation_cells = vec(OC.interior(sim.ice.model.sublimation, :, :, 1))
+    scatter_polys_to_cells!(sublimation_cells, eg, fs.F_moisture)
+    mirror_fold_partners!(sublimation_cells, grid)
 
     # Scatter F_lh / F_sh to cells and complete Jᵃ (emission + radiative from
     # update_sim! + turbulent), consistent with the skin-temperature balance.
@@ -875,7 +879,7 @@ fields, so only wet polygons contribute and dry cells receive exactly
 nothing. The heat flux is a grid-cell mean and the snowfall is per unit ice
 area, as in the boundary-space path; the absorbed radiation written here is
 completed into the full skin balance
-`Jᵃ = σϵTₛ⁴ − (1−α)SW↓ − ϵLW↓ + F_sh + F_lh` by
+`Jᵃ = σϵTₛ⁴ − (1−α)SW↓ − ϵLW↓ + F_sh + F_lh + ℒJᵛ` by
 [`compute_ice_top_heat_flux!`](@ref).
 """
 NVTX.@annotate function push_exchange_radiation_to_ice!(sim::ClimaSeaIceSimulation, csf)

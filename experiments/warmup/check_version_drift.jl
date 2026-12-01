@@ -12,9 +12,8 @@ const REPO = normpath(joinpath(@__DIR__, "..", ".."))
 const MANIFEST = "Manifest-v$(VERSION.major).$(VERSION.minor).toml"
 
 # Packages allowed to differ, with the reason. Only build-time tooling belongs here.
-const ALLOWED = Dict(
-    "PrecompileTools" => "a build-time tool that does not appear in the cached code",
-)
+const ALLOWED =
+    Dict("PrecompileTools" => "a build-time tool that does not appear in the cached code")
 
 "Minimum version of each listed package, checked in both environments."
 const FLOORS = Dict("PrecompileTools" => (VERSION >= v"1.12" ? v"1.3" : v"0"))

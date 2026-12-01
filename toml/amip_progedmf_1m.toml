@@ -23,7 +23,7 @@ value = 0.7
 value = 0
 
 [entr_coeff]
-value = 0.3
+value = 0.2
 
 [min_area_limiter_scale]
 value = 0.001
@@ -68,10 +68,13 @@ value = 0.0
 value = 10
 
 [sublimation_deposition_timescale]
-value = 3600
+value = 140
 
 [rain_autoconversion_timescale]
 value = 1200
+
+[rain_autoconversion_timescale_stratiform_scale]
+value = 2.5
 
 [snow_autoconversion_timescale]
 value = 1360
@@ -80,13 +83,13 @@ value = 1360
 value = 1.25e-4
 
 [cloud_liquid_water_specific_humidity_autoconversion_threshold_stratiform_scale]
-value = 2.0
+value = 3.0
 
 [rain_autoconversion_velocity_scale]
 value = 0.05
 
 [cloud_ice_specific_humidity_autoconversion_threshold]
-value = 5e-6
+value = 1.0e-5
 
 [cloud_ice_number_max]
 value = 1.0e5
@@ -95,7 +98,13 @@ value = 1.0e5
 value = 3000.0
 
 [cloud_fraction_steepness_scale]
-value = 1.2
+value = 1.85
+
+[cloud_liquid_snow_collision_efficiency]
+value = 0.5
+
+[cloud_ice_snow_collision_efficiency]
+value = 0.3
 
 [snow_apparent_density]
 value = 200.0

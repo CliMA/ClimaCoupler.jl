@@ -384,6 +384,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
         mass_fluxes.thermodynamics.ice,
         mass_fluxes.thermodynamics.snow,
         mass_fluxes.sublimation,
+        mass_fluxes.intercepted_snowfall,
     )
 
     return nothing
@@ -443,6 +444,7 @@ end
     ice_ocean_mass_flux,
     snow_ocean_mass_flux,
     sublimation_mass_flux,
+    intercepted_snowfall,
 )
 
     i, j = @index(Global, NTuple)
@@ -540,13 +542,14 @@ end
     # Part 4: Freshwater and salt fluxes
     # =============================================
     # Derived from the mass the sea-ice model actually exchanged with the ocean during its last step:
-    # its ice and snow mass tendencies plus the mass it sublimated. Jˢ carries only the salt held in
-    # the ice itself (Eᵢ Sˢⁱ).
+    # its ice and snow mass tendencies, the mass it sublimated, and the snowfall it intercepted.
+    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ).
     @inbounds begin
         Eᵢ = ice_ocean_mass_flux[i, j, 1]
         Eₛ = snow_ocean_mass_flux[i, j, 1]
         Eᵥ = sublimation_mass_flux[i, j, 1]
-        Jʷ[i, j, 1] = -(Eᵢ + Eₛ + Eᵥ) / ρᵒᶜ
+        Pₛ = intercepted_snowfall[i, j, 1]
+        Jʷ[i, j, 1] = -(Eᵢ + Eₛ + Eᵥ + Pₛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
     end
 end

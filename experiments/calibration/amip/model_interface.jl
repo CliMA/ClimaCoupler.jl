@@ -1,6 +1,7 @@
 import ClimaCoupler
 import ClimaCoupler: CalibrationTools
 import ClimaCalibrate
+import ClimaUtilities
 import EnsembleKalmanProcesses as EKP
 import EnsembleKalmanProcesses.ParameterDistributions as PD
 using Dates
@@ -52,7 +53,7 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
 
     (; sample_date_ranges, spinup, extend) = config
     start_date = first(sample_date_ranges[iter + 1]) - spinup
-    end_date = start_date + Minute(6)
+    end_date = last(sample_date_ranges[iter + 1]) + extend
     CalibrationTools.update_timespan!(config_dict, start_date, end_date)
 
     if haskey(ENV, "CLIMA_FILES")
@@ -90,6 +91,16 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
         CalibrationTools.setup_and_emulate_diagnostics(config_dict)
     else
         ClimaCoupler.SimCoordinator.setup_and_run(config_dict)
+    end
+    # Close FileReaders' cached NetCDF handles and promote the 1D ERA5 IC so later
+    # iterations on this worker reuse it instead of trying to overwrite an open file.
+    ClimaUtilities.FileReaders.close_all_ncfiles()
+    if haskey(config_dict, "era5_initial_condition_dir")
+        ic_dir = config_dict["era5_initial_condition_dir"]
+        stamp = Dates.format(start_date, "yyyymmdd_HHMM")
+        ic_1d = joinpath(ic_dir, "era5_init_$(stamp).nc")
+        ic_cached = joinpath(ic_dir, "era5_init_processed_internal_$(stamp).nc")
+        isfile(ic_1d) && !isfile(ic_cached) && mv(ic_1d, ic_cached)
     end
     GC.gc(true)
     @info "Completed member $member"

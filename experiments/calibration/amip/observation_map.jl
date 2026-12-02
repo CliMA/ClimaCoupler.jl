@@ -49,13 +49,6 @@ function preprocess_sim_vars(vars, config)
 over points the observation does not cover. Regenerate the observations to create \
 them." coverage_fp
 
-    target_date = first(first(config.sample_date_ranges))
-    for var in vars
-        if ClimaAnalysis.has_time(var) && all(<(target_date), ClimaAnalysis.dates(var))
-            ClimaAnalysis.transform_dates!(var, _ -> target_date)
-        end
-    end
-
     vars = mask_and_reduce(vars, coverage_masks, config)
 
     # Note: We also do not process the time dimension either since we can rely

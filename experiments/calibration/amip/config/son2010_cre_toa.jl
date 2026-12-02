@@ -53,5 +53,21 @@ const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
             1.0,
             10.0,
         ),
+        PD.constrained_gaussian(
+            "cloud_ice_specific_humidity_autoconversion_threshold",
+            5e-6,
+            1e-6,
+            1e-6,
+            1e-5,
+        ),
+        PD.constrained_gaussian("cloud_fraction_steepness_scale", 1.2, 0.3, 0.3, 3.0),
+        PD.constrained_gaussian("fixed_cloud_ice_terminal_velocity", 0.1, 0.02, 0.0, 0.3),
+        PD.constrained_gaussian(
+            "prescribed_cloud_droplet_number_concentration",
+            1e8,
+            5e7,
+            1e7,
+            5e8,
+        ),
     ]),
 )

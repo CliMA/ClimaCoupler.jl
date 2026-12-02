@@ -35,7 +35,7 @@ steps:
       - |
         if [ -n "$${NEW_T_END:-}" ]; then
           echo "--- Set t_end to $$NEW_T_END"
-          bash .buildkite/nightly/set_t_end.sh "$$NEW_T_END" $$CONFIG_PATH/amip_coarse_progedmf_land.yml $$CONFIG_PATH/amip_coarse_progedmf_1m_land.yml $$LONGRUN_CONFIG_PATH/cmip_progedmf_land.yml
+          bash .buildkite/nightly/set_t_end.sh "$$NEW_T_END" $$CONFIG_PATH/amip_coarse_progedmf_land.yml $$CONFIG_PATH/amip_coarse_progedmf_1m_land.yml $$LONGRUN_CONFIG_PATH/cmip_progedmf_1m.yml
         fi
       - "echo $$JULIA_DEPOT_PATH"
 
@@ -142,12 +142,12 @@ steps:
 
     steps:
       # Shares its config with the longrun pipeline; edits there also affect this run
-      - label: "CMIP: progedmf + 0M + integrated land"
-        key: "cmip_progedmf_land"
+      - label: "CMIP: progedmf + 1M + integrated land"
+        key: "cmip_progedmf_1m"
         command:
           - echo "--- Run simulation"
-          - "julia --threads=3 --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $LONGRUN_CONFIG_PATH/cmip_progedmf_land.yml --job_id cmip_progedmf_land"
-        artifact_paths: "output/cmip_progedmf_land/artifacts/*"
+          - "julia --threads=3 --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $LONGRUN_CONFIG_PATH/cmip_progedmf_1m.yml --job_id cmip_progedmf_1m"
+        artifact_paths: "output/cmip_progedmf_1m/artifacts/*"
         timeout_in_minutes: 900
         env:
           CLIMACOMMS_DEVICE: "CUDA"

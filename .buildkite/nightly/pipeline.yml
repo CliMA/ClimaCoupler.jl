@@ -25,6 +25,8 @@ env:
   # reason.
   # Set NEW_T_END (e.g. "96mins") to set t_end of the coarse AMIPs and CMIP.
   # Format: <integer>secs|mins|hours|days.
+  # Set RUN_WEATHERBENCH (any value) to run the WeatherBench jobs, and WEATHERBENCH_CASE
+  # to 0m or 1m to choose the case (default: 1M on even and 0M on odd UTC days of the year).
 
 timeout_in_minutes: 900
 
@@ -156,3 +158,62 @@ steps:
           slurm_cpus_per_task: 4
           slurm_ntasks: 1
           slurm_mem: 32GB
+
+  # Opt-in until the 2020-01-01 initial conditions are in the wxquest_initial_conditions
+  # artifact (see experiments/weatherbench/README.md). Then remove the `if`.
+  - group: "WeatherBench"
+    if: build.env("RUN_WEATHERBENCH") != null
+    skip: "${DOWNSTREAM_CI:-}"
+
+    steps:
+      # 10-day forecast from 2020-01-01 scored against ERA5, GPCP and IMERG.
+      # See experiments/weatherbench/README.md.
+      - label: "WeatherBench 10-day forecast: progedmf + 0M or 1M + integrated land"
+        key: "weatherbench_forecast"
+        command:
+          - |
+            case=$${WEATHERBENCH_CASE:-}
+            if [ -z "$$case" ]; then
+              if (( 10#$$(date -u +%j) % 2 == 0 )); then case=1m; else case=0m; fi
+            fi
+            echo "--- Run WeatherBench case $$case"
+            buildkite-agent meta-data set weatherbench_case "$$case"
+            julia --color=yes --project=experiments/AMIP/ experiments/weatherbench/ci_config.jl $$case output/weatherbench_$$case.yml
+            julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file output/weatherbench_$$case.yml --job_id weatherbench_$$case
+        artifact_paths: "output/weatherbench_*/artifacts/*"
+        timeout_in_minutes: 900
+        env:
+          CLIMACOMMS_DEVICE: "CUDA"
+        agents:
+          slurm_gpus_per_task: 1
+          slurm_cpus_per_task: 4
+          slurm_ntasks: 1
+          slurm_mem: 64GB
+
+      - label: "WeatherBench report"
+        key: "weatherbench_report"
+        depends_on: "weatherbench_forecast"
+        command:
+          - |
+            case=$$(buildkite-agent meta-data get weatherbench_case)
+            echo "--- Score WeatherBench case $$case"
+            julia --color=yes --project=experiments/AMIP/ experiments/weatherbench/compute_scores.jl --case $$case output/weatherbench_$$case
+            echo "--- Plot the report"
+            julia --color=yes --project=experiments/AMIP/ experiments/weatherbench/plot_report.jl output/weatherbench_$$case/weatherbench_cache.jld2
+        artifact_paths:
+          - "output/weatherbench_*/artifacts/wxscores_*.csv"
+          - "output/weatherbench_*/artifacts/weatherbench_report.pdf"
+        agents:
+          slurm_cpus_per_task: 1
+          slurm_mem: 32GB
+
+      # Scores of recent scheduled builds, downloaded with the Buildkite API.
+      - label: "WeatherBench history"
+        key: "weatherbench_history"
+        depends_on: "weatherbench_report"
+        soft_fail: true
+        command: "bash experiments/weatherbench/history.sh"
+        artifact_paths: "output/weatherbench_history/artifacts/*"
+        agents:
+          slurm_cpus_per_task: 1
+          slurm_mem: 8GB

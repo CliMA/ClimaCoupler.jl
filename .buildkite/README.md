@@ -45,8 +45,8 @@ following simulations, all with prognostic EDMF and integrated land:
 - coarse AMIP with 0-moment microphysics (366 days)
 - coarse AMIP with 1-moment microphysics (279 days)
 - AMIP with 1-moment microphysics at 16 horizontal elements (20 minutes)
-- CMIP with 0-moment microphysics, an Oceananigans ocean, and ClimaSeaIce (186 days;
-  uses `config/longrun_configs/cmip_progedmf_land.yml`)
+- CMIP with 1-moment microphysics, an Oceananigans ocean, and ClimaSeaIce (186 days;
+  uses `config/longrun_configs/cmip_progedmf_1m.yml`)
 These simulation lengths are chosen with the goal of each simulation finishing
 within 14 hours of wallclock time, so they can successfully run overnight.
 

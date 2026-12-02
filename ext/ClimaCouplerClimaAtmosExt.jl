@@ -740,8 +740,23 @@ function get_atmos_config_dict(
     # Override atmos parameters with coupled parameters
     FT = atmos_config["FLOAT_TYPE"] == "Float64" ? Float64 : Float32
     override_file = CP.merge_toml_files(atmos_config["toml"], override = true)
-    atmos_toml = CP.create_toml_dict(FT; override_file)
-    toml_dict = CP.merge_override_default_values(coupled_param_dict, atmos_toml)
+    if isdefined(CA, :create_toml_dict)
+        atmos_toml = CA.create_toml_dict(FT; override_file)
+        cpl_overrides = coupled_param_dict.override_dict
+        if isnothing(cpl_overrides)
+            toml_dict = atmos_toml
+        else
+            atmos_overrides = atmos_toml.override_dict
+            merged_overrides =
+                isnothing(atmos_overrides) ? cpl_overrides :
+                merge(atmos_overrides, cpl_overrides)
+            override_dict = CP.ParamDict{FT}(cpl_overrides, merged_overrides)
+            toml_dict = CP.merge_override_default_values(override_dict, atmos_toml)
+        end
+    else
+        atmos_toml = CP.create_toml_dict(FT; override_file)
+        toml_dict = CP.merge_override_default_values(coupled_param_dict, atmos_toml)
+    end
 
     # Specify atmos output directory to be inside the coupler output directory.
     atmos_config["output_dir_style"] = "RemovePreexisting"

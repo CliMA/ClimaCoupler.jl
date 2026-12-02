@@ -4,6 +4,13 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Apply the sea-ice moisture flux to ClimaSeaIce
+The moisture flux over sea ice, which the atmosphere already receives, becomes the ClimaSeaIce
+`sublimation`: it removes snow and then ice, and deposition adds snow. The ice top heat flux and
+the skin temperature charge the latent heat of sublimation, and the ice–ocean freshwater flux
+includes the sublimated mass. The ocean now receives `P_liq + P_snow` minus the snowfall
+ClimaSeaIce intercepts, instead of `P_liq + (1 - ℵ) P_snow`, which closes a snowfall leak.
+
 #### Concurrent and overlapped component stepping
 `step_concurrently` steps sea ice then ocean in a task of their own while the
 calling task steps land then atmosphere. Component models opt in to this with

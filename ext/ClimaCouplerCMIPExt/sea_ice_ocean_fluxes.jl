@@ -334,7 +334,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     Sˢⁱ = interface.salinity
 
     # Mass the ice/snow exchanged with the ocean during the previous sea-ice step
-    mass_fluxes = sea_ice.model.mass_fluxes.thermodynamics
+    mass_fluxes = sea_ice.model.mass_fluxes
 
     if !isnothing(dynamics)
         kernel_parameters = interface_kernel_parameters(grid)
@@ -381,8 +381,10 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
         ocean_properties,
         L,
         Δt,
-        mass_fluxes.ice,
-        mass_fluxes.snow,
+        mass_fluxes.thermodynamics.ice,
+        mass_fluxes.thermodynamics.snow,
+        mass_fluxes.sublimation,
+        mass_fluxes.intercepted_snowfall,
     )
 
     return nothing
@@ -441,6 +443,8 @@ end
     Δt,
     ice_ocean_mass_flux,
     snow_ocean_mass_flux,
+    sublimation_mass_flux,
+    intercepted_snowfall,
 )
 
     i, j = @index(Global, NTuple)
@@ -537,13 +541,15 @@ end
     # =============================================
     # Part 4: Freshwater and salt fluxes
     # =============================================
-    # Derived from the mass the sea-ice model actually exchanged with the ocean during its last step.
-    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ); the Sᴺ-weighted dilution from the
-    # freshwater volume Jʷ is applied in the coupler's ocean salinity flux.
+    # Derived from the mass the sea-ice model actually exchanged with the ocean during its last step:
+    # its ice and snow mass tendencies, the mass it sublimated, and the snowfall it intercepted.
+    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ).
     @inbounds begin
         Eᵢ = ice_ocean_mass_flux[i, j, 1]
         Eₛ = snow_ocean_mass_flux[i, j, 1]
-        Jʷ[i, j, 1] = -(Eᵢ + Eₛ) / ρᵒᶜ
+        Eᵥ = sublimation_mass_flux[i, j, 1]
+        Pₛ = intercepted_snowfall[i, j, 1]
+        Jʷ[i, j, 1] = -(Eᵢ + Eₛ + Eᵥ + Pₛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
     end
 end

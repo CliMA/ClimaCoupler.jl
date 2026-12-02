@@ -925,12 +925,15 @@ end
         ocean_flux_state = CMIPExt.ExchangeFluxState{FT}(ocean_arch, eg_cpu.n_poly),
         scratch_field_oc3 = surface_field(),
     )
+    ℵ = FT(0.8)
+    ice_concentration = surface_field()
+    OC.set!(ice_concentration, ℵ)
     sim = CMIPExt.OceananigansSimulation(
         (; model),
         nothing,
         ocean_properties,
         remapping,
-        surface_field(), # ice concentration: ice-free
+        ice_concentration,
         nothing,
     )
 
@@ -950,8 +953,9 @@ end
     α_diffuse = FT(0.06) # `Val(:surface_diffuse_albedo)`
     ϵ = FT(0.97)  # `Val(:emissivity)`
     SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
+    # Sea ice shades the ocean from radiation but not from precipitation
     expected_T =
-        (-SW_absorbed - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4)) /
+        (1 - ℵ) * (-SW_absorbed - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4)) /
         (reference_density * heat_capacity)
     expected_S = -S_sfc * (P_liq + P_snow) / reference_density
 

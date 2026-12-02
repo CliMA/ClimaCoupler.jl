@@ -4,6 +4,12 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Check the surface area fractions in a callback
+`FieldExchanger.check_surface_fractions` checks that the land, sea ice, and ocean area
+fractions sum to 1 at the first coupling step and every 1024 coupling steps after it.
+`update_surface_fractions!` no longer checks them, since each check makes the host wait
+for the device.
+
 #### Concurrent and overlapped component stepping
 `step_concurrently` steps sea ice then ocean in a task of their own while the
 calling task steps land then atmosphere. Component models opt in to this with

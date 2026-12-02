@@ -1,4 +1,4 @@
-import Test: @test, @testset
+import Test: @test, @testset, @test_throws
 import ClimaCore as CC
 import ClimaCoupler: Interfacer, FieldExchanger, FluxCalculator
 import Thermodynamics.Parameters as TDP
@@ -257,6 +257,12 @@ for FT in (Float32, Float64)
         # Test that fractions updated correctly (ice and land unchanged, ocean updated)
         @test all(CC.Fields.field2array(ice_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
         @test all(CC.Fields.field2array(ocean_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
+
+        # The coupler fields hold the fractions that the callback checks
+        cs.fields.land_area_fraction .= land_fraction
+        @test isnothing(FieldExchanger.check_surface_fractions(cs))
+        cs.fields.ocean_area_fraction .+= FT(0.01)
+        @test_throws AssertionError FieldExchanger.check_surface_fractions(cs)
     end
 
     @testset "test align_surface_fractions! hook" begin

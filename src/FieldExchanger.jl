@@ -20,7 +20,8 @@ export update_sim!,
     set_caches!,
     update_surface_fractions!,
     resolve_area_fractions!,
-    align_surface_fractions!
+    align_surface_fractions!,
+    check_surface_fractions
 
 """
     update_surface_fractions!(cs::Interfacer.CoupledSimulation)
@@ -120,10 +121,29 @@ function _update_surface_fractions_from_land_fraction!(cs::Interfacer.CoupledSim
     # update the ice and ocean area fraction coupler fields (land is static)
     cs.fields.ice_area_fraction .= ice_fraction
     cs.fields.ocean_area_fraction .= ocean_fraction
+    return nothing
+end
 
-    # check that the sum of area fractions is 1
-    @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
-    @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+"""
+    check_surface_fractions(cs::Interfacer.CoupledSimulation)
+
+Check that the land, sea ice, and ocean area fractions of the coupler fields sum to 1 at
+every point of the boundary space, up to the default tolerance of `≈`.
+
+The check reduces the fractions on the device and reads the result on the host, which
+waits for the device to finish its queued work. So it runs in a callback at the first
+coupling step and every 1024 coupling steps after it, rather than after every update of
+the fractions.
+"""
+function check_surface_fractions(cs::Interfacer.CoupledSimulation)
+    FT = CC.Spaces.undertype(Interfacer.boundary_space(cs))
+    (; land_area_fraction, ice_area_fraction, ocean_area_fraction) = cs.fields
+    fraction_sum = land_area_fraction .+ ice_area_fraction .+ ocean_area_fraction
+    # One reduction, so that the host waits for the device once.
+    max_error = maximum(x -> abs(x - 1), fraction_sum)
+    @assert max_error <= sqrt(eps(FT)) "The surface area fractions do not sum to 1: \
+                                       the largest error is $max_error."
+    return nothing
 end
 
 """

@@ -34,6 +34,7 @@ the atmosphere and each surface model.
     FieldExchanger.accumulated_coupler_fields
     FieldExchanger.step_model_sims!
     FieldExchanger.update_surface_fractions!
+    FieldExchanger.check_surface_fractions
     FieldExchanger.set_caches!
 ```
 

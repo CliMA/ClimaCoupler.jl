@@ -604,6 +604,16 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         callbacks = (checkpoint_cb, walltime_cb)
     end
 
+    # check that the surface area fractions sum to 1
+    fraction_check_cb = TimeManager.Callback(
+        TimeManager.OrSchedule(
+            TimeManager.OnceSchedule(),
+            CD.Schedules.DivisorSchedule(1024),
+        ),
+        FieldExchanger.check_surface_fractions,
+    )
+    callbacks = (callbacks..., fraction_check_cb)
+
     # component model progress reporting
     progress_intervals = (;
         atmos_sim = atmos_progress_interval,

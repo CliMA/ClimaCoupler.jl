@@ -52,7 +52,7 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
 
     (; sample_date_ranges, spinup, extend) = config
     start_date = first(sample_date_ranges[iter + 1]) - spinup
-    end_date = last(sample_date_ranges[iter + 1]) + extend
+    end_date = start_date + Minute(6)
     CalibrationTools.update_timespan!(config_dict, start_date, end_date)
 
     if haskey(ENV, "CLIMA_FILES")
@@ -91,6 +91,7 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
     else
         ClimaCoupler.SimCoordinator.setup_and_run(config_dict)
     end
+    GC.gc(true)
     @info "Completed member $member"
     return nothing
 end

@@ -25,8 +25,13 @@ if [ -n "$use_warmup" ]; then
     # This is the warmup build itself: each package runs its workload on the GPU
     # and caches the result. One task at a time -- each holds a full simulation
     # in GPU memory.
+    #
+    # `h_elem` is a runtime element count, not a type parameter, so building at 8
+    # caches exactly what a production run at 16 needs, and builds faster. The
+    # measurement below still runs the production config at its own `h_elem`, so
+    # a first step that compiles nothing also demonstrates that independence.
     echo "--- Build warmup images (the cost this approach pays up front)"
-    CLIMACOMMS_DEVICE=CUDA JULIA_NUM_PRECOMPILE_TASKS=1 \
+    CLIMACOMMS_DEVICE=CUDA JULIA_NUM_PRECOMPILE_TASKS=1 WARMUP_H_ELEM=8 \
         julia --project="$project" -e 'using Pkg; Pkg.precompile(timing=true)'
 
     echo "--- Check the images are usable"

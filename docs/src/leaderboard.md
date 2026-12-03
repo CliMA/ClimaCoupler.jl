@@ -34,10 +34,11 @@ observational data are compared.
 
     Units should be the same between the simulation and observational data.
 
-The variable `compare_vars_biases_groups` is an array of arrays of short names that control
-which variables are plotted together. You can add the variable to an existing array or make
-a new array. The dictionary `compare_vars_biases_plot_extrema` maps short names to tuples.
-The dictionary sets the lower and upper bounds of the bias plots.
+The variable `compare_vars_biases_groups` is an array of pairs of a group name and an array
+of short names that control which variables are plotted together. The bias plots are named
+after their group, for example `bias_water_annual.png`. You can add the variable to an
+existing group or make a new group. The dictionary `compare_vars_biases_plot_extrema` maps
+short names to tuples. The dictionary sets the lower and upper bounds of the bias plots.
 
 #### Add a new variable to the leaderboard
 If you want to add a new variable to the leaderboard, you add the variable to

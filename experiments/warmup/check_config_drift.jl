@@ -74,13 +74,13 @@ end
 const PAIRS = [
     (
         "atmosphere",
-        joinpath(REPO, "config", "atmos_configs", "climaatmos_progedmf.yml"),
+        joinpath(REPO, "config", "atmos_configs", "climaatmos_progedmf_1m.yml"),
         joinpath(REPO, "experiments", "warmup", "configs", "atmos_warmup.yml"),
         ATMOS_EXPECTED,
     ),
     (
         "coupled",
-        joinpath(REPO, "config", "longrun_configs", "cmip_progedmf_land.yml"),
+        joinpath(REPO, "config", "longrun_configs", "cmip_progedmf_1m.yml"),
         joinpath(REPO, "experiments", "warmup", "configs", "cmip_warmup.yml"),
         CMIP_EXPECTED,
     ),

@@ -1,17 +1,17 @@
-FLOAT_TYPE: "Float64"
+FLOAT_TYPE: "Float32"
 albedo_model: "CouplerAlbedo"
 atmos_config_file: "experiments/warmup/configs/atmos_warmup.yml"
 checkpoint_dt: "360secs"
 coupler_diagnostics_period: "360secs"
 coupler_diagnostics_reduction: "average"
-coupler_toml: ["toml/amip_progedmf.toml"]
+coupler_toml: ["toml/amip_progedmf_1m.toml"]
 dt_atmos: "120secs" # 2 minutes
 dt_cloud_fraction: "120secs"
-dt_cpl: "360secs" # 6 minutes
+dt_cpl: "120secs" # 2 minutes
 dt_land: "120secs" # 2 minutes
-dt_ocean: "360secs" # 6 minutes
+dt_ocean: "600secs" # 10 minutes
 dt_rad: "120secs"
-dt_seaice: "360secs" # 6 minutes
+dt_seaice: "600secs" # 10 minutes
 energy_check: false
 ice_model: "clima_seaice"
 insolation: "timevarying"
@@ -29,6 +29,9 @@ rmse_check: false
 seaice_diagnostic_interval: "360secs"
 seaice_diagnostic_mode: "average"
 start_date: "20100101"
+# Production steps the ocean/sea-ice group in its own task. That is a different code
+# path in `FieldExchanger.step_model_sims!`, so the workload must take it to cache it.
+step_concurrently: true
 surface_setup: "PrescribedSurface"
 t_end: "2160secs"
 topo_smoothing: true

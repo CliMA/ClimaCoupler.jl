@@ -27,13 +27,13 @@ rayleigh_sponge: true
 surface_setup: "PrescribedSurface"
 t_end: "600secs"
 time_varying_trace_gases: ["CO2", "O3"]
-toml: ["toml/amip_progedmf.toml"]   # relative to the repository root
+toml: ["toml/amip_progedmf_1m.toml"]   # relative to the repository root
 turbconv: "prognostic_edmfx"
-update_constrain_state_every: "step"
+update_cache_every: stage
 viscous_sponge: true
 z_elem: 79
 z_max: 60000.0
-microphysics_model: "0M"
+microphysics_model: "1M"
 non_orographic_gravity_wave: true
 orographic_gravity_wave: "raw_topo_online"
 
@@ -41,6 +41,6 @@ orographic_gravity_wave: "raw_topo_online"
 albedo_model: "CouplerAlbedo"
 log_progress: false
 output_dir_style: "RemovePreexisting"
-FLOAT_TYPE: "Float64"
+FLOAT_TYPE: "Float32"
 topography: "Earth"
 topo_smoothing: true

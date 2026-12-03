@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "5dc6f834186061fcf534b0946d01d5991466948e"
+project_hash = "cfa5028080cefc1fba5b67e8627d33845c2d247e"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -2802,10 +2802,10 @@ version = "1.11.0"
 
 [[deps.RRTMGP]]
 deps = ["Adapt", "Artifacts", "ClimaComms", "PrecompileTools", "Serialization"]
-git-tree-sha1 = "60c956ac7166551e7ce29d7b6d9436c9022ee4f8"
+git-tree-sha1 = "367b7f11506c796f4baaa2d5ce5413777de06cdc"
 registries = "General"
 uuid = "a01a1ee8-cea4-48fc-987c-fc7878d79da1"
-version = "1.1.2"
+version = "1.2.0"
 weakdeps = ["CUDA", "ClimaParams", "NCDatasets"]
 
     [deps.RRTMGP.extensions]

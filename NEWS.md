@@ -4,6 +4,13 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Leaderboard: zonal means and three more comparisons
+Each bias map in `compute_leaderboard` has the zonal means of the simulation and the
+observations beside it. The variables are grouped by theme (e.g., `bias_water_annual.png`
+and `bias_water_seasonal.png`). Three more variables are compared: `prw` with ERA5 total
+column water, `clt` with CERES SYN1deg total cloud area fraction, and `ts` with Hadley/OI
+SST where the observed sea-ice concentration is at most 15%.
+
 #### Use GPCP Version 3.3 for precipitation observations
 The `precipitation_obs` artifact is now GPCP Version 3.3 monthly precipitation on a
 0.5° grid from January 1983 to November 2025, replacing GPCP Version 2.3 on a 2.5° grid

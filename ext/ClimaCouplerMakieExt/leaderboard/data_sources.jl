@@ -4,16 +4,18 @@ import ClimaUtilities.ClimaArtifacts: @clima_artifact
 """
     get_compare_vars_biases_groups()
 
-Return an array of arrays of short names.
+Return an array of pairs of a group name and an array of short names.
 
-This determines which variables are grouped on the bias plots.
+This determines which variables are grouped on the bias plots, which are named after their
+group.
 """
 function get_compare_vars_biases_groups()
     compare_vars_biases_groups = [
-        ["pr", "rsdt", "rsut", "rlut"],
-        ["rsds", "rsus", "rlds", "rlus"],
-        ["rsutcs", "rlutcs", "rsdscs", "rsuscs", "rldscs"],
-        ["hfss", "hfls"],
+        "water" => ["pr", "prw", "clt"],
+        "toa" => ["rsdt", "rsut", "rlut"],
+        "surface_radiation" => ["rsds", "rsus", "rlds", "rlus"],
+        "clear_sky" => ["rsutcs", "rlutcs", "rsdscs", "rsuscs", "rldscs"],
+        "surface" => ["ts", "hfss", "hfls"],
     ]
     return compare_vars_biases_groups
 end
@@ -46,6 +48,9 @@ function get_compare_vars_biases_plot_extrema()
         "rldscs" => (-20.0, 20.0),
         "hfss" => (-50.0, 50.0),
         "hfls" => (-50.0, 50.0),
+        "ts" => (-5.0, 5.0),
+        "prw" => (-10.0, 10.0),
+        "clt" => (-50.0, 50.0),
     )
     return compare_vars_biases_plot_extrema
 end
@@ -135,10 +140,20 @@ function get_sim_var_in_pfull_dict(diagnostics_folder_path)
                         conversion_function = x -> 0.01 * x,
                     )
 
-                    (ClimaAnalysis.units(sim_var) == "") &&
-                        (sim_var = ClimaAnalysis.set_units(sim_var, "unitless"))
-                    (ClimaAnalysis.units(sim_var) == "kg kg^-1") &&
-                        (sim_var = ClimaAnalysis.set_units(sim_var, "unitless"))
+                    (ClimaAnalysis.units(sim_var) == "") && (
+                        sim_var = ClimaAnalysis.convert_units(
+                            sim_var,
+                            "%";
+                            conversion_function = x -> 100 * x,
+                        )
+                    )
+                    (ClimaAnalysis.units(sim_var) == "kg kg^-1") && (
+                        sim_var = ClimaAnalysis.convert_units(
+                            sim_var,
+                            "g kg^-1";
+                            conversion_function = x -> 1000 * x,
+                        )
+                    )
 
                     return sim_var
                 end
@@ -181,8 +196,13 @@ function get_obs_var_in_pfull_dict()
                     new_start_date = start_date,
                     shift_by = Dates.firstdayofmonth,
                 )
-                (ClimaAnalysis.units(obs_var) == "kg kg**-1") &&
-                    (obs_var = ClimaAnalysis.set_units(obs_var, "unitless"))
+                (ClimaAnalysis.units(obs_var) == "kg kg**-1") && (
+                    obs_var = ClimaAnalysis.convert_units(
+                        obs_var,
+                        "g kg^-1";
+                        conversion_function = x -> 1000 * x,
+                    )
+                )
                 obs_var = ClimaAnalysis.Var.convert_dim_units(
                     obs_var,
                     "pressure_level",
@@ -207,12 +227,6 @@ function get_obs_var_in_pfull_dict()
                 "hPa";
                 conversion_function = x -> 0.01 * x,
             )
-            # Convert from percentages (e.g. 120%) to decimal (1.20)
-            obs_var = ClimaAnalysis.Var.convert_units(
-                obs_var,
-                "unitless",
-                conversion_function = x -> 0.01 * x,
-            )
             return obs_var
         end
     return obs_var_dict
@@ -232,7 +246,7 @@ element is the upper bound for the bias plots.
 """
 function get_compare_vars_biases_plot_extrema_pfull()
     compare_vars_biases_plot_extrema =
-        Dict("ta" => (-5.0, 5.0), "hur" => (-0.4, 0.4), "hus" => (-0.0015, 0.0015))
+        Dict("ta" => (-5.0, 5.0), "hur" => (-40.0, 40.0), "hus" => (-1.5, 1.5))
     return compare_vars_biases_plot_extrema
 end
 
@@ -250,7 +264,7 @@ element is the upper bound for the bias plots.
 """
 function get_compare_vars_biases_heatmap_extrema_pfull()
     compare_vars_biases_heatmap_extrema =
-        Dict("ta" => (-10.0, 10.0), "hur" => (-0.4, 0.4), "hus" => (-0.001, 0.001))
+        Dict("ta" => (-10.0, 10.0), "hur" => (-40.0, 40.0), "hus" => (-1.0, 1.0))
     return compare_vars_biases_heatmap_extrema
 end
 

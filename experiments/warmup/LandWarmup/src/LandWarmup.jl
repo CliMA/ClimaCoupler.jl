@@ -51,7 +51,6 @@ include_dependency(config_path("atmos_warmup.yml"))
                 bucket_initial_condition = P.bucket_initial_condition,
                 era5_albedo_file_path = P.albedo_path,
                 a.land_spun_up_ic,
-                land_ic_path = P.land_ic_path,
                 a.lai_source,
                 dt_drivers = ITime(Utilities.time_to_seconds(config_dict["dt_rad"])),
             )

@@ -601,11 +601,11 @@ const GPCP_TO_CLIMA_NAMES = ["precip" => "pr"]
 Construct a data loader which you can used to load preprocessed GPCP monthly
 time-averaged precipitation data in `OutputVar`, where
 - the short name and sign of the data match CliMA conventions
-- the latitudes are shifted to be -180 to 180 degrees,
+- the longitudes are shifted to be -180 to 180 degrees,
 - the times are at the start of the time period (e.g. the time average of
   January is on the first of January instead of January 15th).
 
-The ERA5 data comes from the
+The GPCP data comes from the
 `precipitation_obs` artifact. See
 [ClimaArtifacts](https://github.com/CliMA/ClimaArtifacts/tree/main/precipitation_obs)
 for more information about this artifact.

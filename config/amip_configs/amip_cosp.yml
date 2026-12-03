@@ -1,0 +1,48 @@
+# amip.yml with the COSP CloudSat simulator, for comparison with CloudSat radar-only cloud cover.
+# Runs January–March 2010; January is spin-up, February and March are compared with observations.
+FLOAT_TYPE: "Float32"
+albedo_model: "CouplerAlbedo"
+atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
+binary_area_fraction: false
+checkpoint_dt: "1months"
+# Output root is <coupler_output_dir>/<job_id>
+coupler_output_dir: "/scratch/kphan2/cosp"
+coupler_toml: ["toml/amip_progedmf_1m.toml"]
+cosp_n_subcolumns: 100
+cosp_overlap: "maximum_random"
+dt: "120secs"
+dt_cpl: "120secs"
+dt_rad: "1hours"
+dt_subcol: "1hours"
+# Resume from the latest checkpoint if one exists, otherwise start fresh
+detect_restart_files: true
+energy_check: false
+extra_atmos_diagnostics:
+  # compute_every matches dt_subcol so each COSP sample enters the average once
+  - short_name: [cloudsat_tcc2, cloudsat_tcc, clt]
+    period: 1months
+    reduction_time: average
+    compute_every: 1hours
+  # Daily means show when the clouds have spun up
+  - short_name: [cloudsat_tcc2, cloudsat_tcc, clt]
+    period: 1days
+    reduction_time: average
+    compute_every: 1hours
+  # Debugging: model clouds, precipitation and radiation, sampled at the COSP times
+  - short_name: [cl, clw, cli, husra, hussn, lwp, clivi, rwp, swp, pr, rsut, rlut, rsutcs, rlutcs]
+    period: 1months
+    reduction_time: average
+    compute_every: 1hours
+  # Debugging: snapshots of individual weather systems
+  - short_name: [cloudsat_tcc, cloudsat_tcc2, clt]
+    period: 6hours
+land_model: "integrated"
+mode_name: "amip"
+netcdf_output_at_levels: true
+output_default_diagnostics: false
+radiation_reset_rng_seed: true
+start_date: "20100101"
+surface_setup: "PrescribedSurface"
+t_end: "90days"
+topo_smoothing: true
+topography: "Earth"

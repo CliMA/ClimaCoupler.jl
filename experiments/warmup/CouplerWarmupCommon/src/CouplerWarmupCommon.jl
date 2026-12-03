@@ -17,13 +17,12 @@ import CairoMakie, GeoMakie, Makie, Poppler_jll, Printf
 export prologue
 
 """
-    prologue(config_dict; with_atmos = true)
+    prologue(config_dict)
 
 Return, as a `NamedTuple`, the inputs a coupled run builds before its component models,
-mirroring the start of `SimCoordinator._build_coupled_simulation`. With `with_atmos = false`
-the atmosphere and everything derived from its boundary space are skipped.
+mirroring the start of `SimCoordinator._build_coupled_simulation`.
 """
-function prologue(config_dict::AbstractDict; with_atmos::Bool = true)
+function prologue(config_dict::AbstractDict)
     comms_ctx = Utilities.get_comms_context(config_dict)
     args = Input.get_coupler_args(config_dict)
     (; FT, domain_type, column_latlon, parameter_files) = args
@@ -34,16 +33,6 @@ function prologue(config_dict::AbstractDict; with_atmos::Bool = true)
     dir_paths = Utilities.setup_output_dirs(
         output_dir_root = args.output_dir_root,
         comms_ctx = comms_ctx,
-    )
-
-    with_atmos || return (;
-        comms_ctx,
-        args,
-        coupled_param_dict,
-        thermo_params,
-        dir_paths,
-        atmos_sim = nothing,
-        boundary_space = nothing,
     )
 
     atmos_sim = Interfacer.AtmosSimulation(

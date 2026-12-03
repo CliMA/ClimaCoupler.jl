@@ -1,0 +1,49 @@
+FLOAT_TYPE: "Float32"
+aerosol_radiation: false
+atmos_config_file: "config/atmos_configs/climaatmos_edonly.yml"
+atmos_progress_interval: "7days"
+checkpoint_dt: "30days"
+coupler_diagnostics_period: "1months"
+coupler_toml: ["toml/amip_edonly.toml"]
+dt_atmos: "300secs"
+dt_cloud_fraction: "1hours"
+dt_cpl: "300secs"
+dt_land: "300secs"
+dt_ocean: "900secs"
+dt_rad: "1hours"
+dt_seaice: "900secs"
+dz_bottom: 50.0
+dz_top: 8000.0
+extra_atmos_diagnostics:
+  - short_name: [hur, hus, ta]
+    period: 1months
+    reduction_time: average
+    pressure_coordinates: true
+    compute_every: 6hours
+h_elem: 16
+ice_model: "clima_seaice"
+initial_condition: "DecayingProfile"
+land_model: "integrated"
+land_progress_interval: "7days"
+mode_name: "cmip"
+non_orographic_gravity_wave: false
+ocean_diagnostic_interval: "1months"
+ocean_grid: "orca"
+ocean_model: "oceananigans"
+ocean_progress_interval: "7days"
+orographic_gravity_wave: ~
+perturb_initstate: false
+prescribed_aerosols: []
+rad: "allsky"
+seaice_diagnostic_interval: "1months"
+seaice_progress_interval: "7days"
+start_date: "20100101"
+step_concurrently: true
+surface_setup: "PrescribedSurface"
+t_end: "1825days"
+time_varying_trace_gases: []
+topo_smoothing: true
+topography: "Earth"
+walltime_debug: true
+z_elem: 30
+z_max: 60000.0

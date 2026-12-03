@@ -17,6 +17,7 @@ export update_sim!,
     update_model_sims!,
     step_model_sims!,
     exchange!,
+    import_runoff!,
     set_caches!,
     update_surface_fractions!,
     resolve_area_fractions!,
@@ -557,20 +558,46 @@ function combine_surfaces!(
 end
 
 """
+    import_runoff!(csf, model_sims)
+
+Import the land runoff into the coupler as `csf.F_runoff`, a freshwater flux per unit
+ocean area [kg m⁻² s⁻¹], negative into the ocean. The total runoff over land,
+`∫ runoff × land_area_fraction dA`, is (for now) spread uniformly over the ocean surface 
+(open water and sea ice), `∫ (1 - land_area_fraction) dA`.
+
+Does nothing unless the ocean model added `F_runoff` to the coupler fields and the
+land model provides `runoff`.
+"""
+function import_runoff!(csf, model_sims)
+    (hasproperty(csf, :F_runoff) && haskey(model_sims, :land_sim)) || return nothing
+    runoff = Interfacer.get_field(model_sims.land_sim, Val(:runoff))
+    isnothing(runoff) && return nothing
+
+    land_fraction = csf.land_area_fraction
+    Interfacer.remap!(csf.scalar_temp1, runoff)
+    @. csf.scalar_temp1 *= land_fraction
+    @. csf.scalar_temp2 = 1 - land_fraction
+    csf.F_runoff .=
+        -Utilities.integral(csf.scalar_temp1) / Utilities.integral(csf.scalar_temp2)
+    return nothing
+end
+
+"""
     exchange!(cs::Interfacer.CoupledSimulation)
 
 Exchange fields between the surface and atmosphere models.
 This is done in 2 steps:
-1. Import the atmosphere fields and surface fields into the coupler.
+1. Import the atmosphere fields, surface fields, and land runoff into the coupler.
 2. Update the component model simulations with the coupler fields.
 
 The order of these steps is important, as importing the surface fields requires
 the atmosphere fields to be updated so that surface humidity can be computed.
 """
 function exchange!(cs::Interfacer.CoupledSimulation; slow_frozen::Bool = false)
-    # Import the atmosphere fields and surface fields into the coupler
+    # Import the atmosphere fields, surface fields, and land runoff into the coupler
     import_atmos_fields!(cs.fields, cs.model_sims)
     import_combined_surface_fields!(cs.fields, cs.model_sims; slow_frozen)
+    import_runoff!(cs.fields, cs.model_sims)
 
     # Update the component model simulations with the coupler fields
     update_model_sims!(cs.model_sims, cs.fields, cs.flux_accumulators; slow_frozen)

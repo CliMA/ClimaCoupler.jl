@@ -1,9 +1,10 @@
 [precipitation_obs]
-git-tree-sha1 = "5f0075f042bc83b580d2c4f725f851d8e0b9c20a"
+git-tree-sha1 = "03e12313b8ebbf9647c12e3d31c346131c334983"
 
     [[precipitation_obs.download]]
-    sha256 = "1aea361ee1c2636bd5c4cc343202dab814d246a7e0356a9caac9fd9c7cf3821c"
-    url = "https://caltech.box.com/shared/static/j63uak557kw7tlzb3dgwifoaeczekzm4.gz"
+    sha256 = "5226c3ed2b5b93cd5cc5ad2f655caca9a062ed6c0c50701394a8b63692d43e31"
+    size = 411581818
+    url = "https://caltech.box.com/shared/static/6x4f9f2sauccgxib0jprog0b82ohkgg0.gz"
 
 [radiation_obs]
 git-tree-sha1 = "945e31f8028a581f7e8435cb691462124484567a"

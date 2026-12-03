@@ -4,6 +4,11 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Use GPCP Version 3.3 for precipitation observations
+The `precipitation_obs` artifact is now GPCP Version 3.3 monthly precipitation on a
+0.5° grid from January 1983 to November 2025, replacing GPCP Version 2.3 on a 2.5° grid
+from January 1979 to September 2024.
+
 #### Surface-fraction updates and cache restarts
 `FieldExchanger.update_surface_fractions!` and `OceananigansSimulation`'s
 `align_surface_fractions!` update the ice and ocean area fractions in place and

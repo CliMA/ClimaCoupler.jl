@@ -534,6 +534,7 @@ end
             AbstractTimeVaryingInput,
             ClimaComms.AbstractCommsContext,
             ClimaComms.AbstractDevice,
+            ClimaComms.AbstractGraphContext,
             CC.Spaces.AbstractSpace,
             CC.Grids.AbstractGrid,
             UnionAll,
@@ -543,6 +544,7 @@ end
             AbstractTimeVaryingInput,
             ClimaComms.AbstractCommsContext,
             ClimaComms.AbstractDevice,
+            ClimaComms.AbstractGraphContext,
             CC.Spaces.AbstractSpace,
             CC.Grids.AbstractGrid,
             UnionAll,
@@ -561,6 +563,7 @@ function restore!(
         AbstractTimeVaryingInput,
         ClimaComms.AbstractCommsContext,
         ClimaComms.AbstractDevice,
+        ClimaComms.AbstractGraphContext,
         CC.Spaces.AbstractSpace,
         CC.Grids.AbstractGrid,
         UnionAll,
@@ -570,6 +573,7 @@ function restore!(
         AbstractTimeVaryingInput,
         ClimaComms.AbstractCommsContext,
         ClimaComms.AbstractDevice,
+        ClimaComms.AbstractGraphContext,
         CC.Spaces.AbstractSpace,
         CC.Grids.AbstractGrid,
         UnionAll,
@@ -711,6 +715,30 @@ function restore!(v1::StaticArrays.StaticArray, v2::Array, comms_ctx; name, igno
 end
 
 """
+    restore!(
+        v1::Base.RefValue{T},
+        v2::Union{T, Base.RefValue{T}},
+        _comms_ctx;
+        name = "",
+        ignore = Set(),
+    ) where {T <: Number}
+
+Set the mutable scalar `v1[]` to the checkpointed value, such as a counter or
+a flag that the model updates while it runs. `v2` is the saved `Ref`, or the
+bare value in atmosphere cache checkpoints that store the contents of the `Ref`.
+"""
+function restore!(
+    v1::Base.RefValue{T},
+    v2::Union{T, Base.RefValue{T}},
+    _comms_ctx;
+    name = "",
+    ignore = Set(),
+) where {T <: Number}
+    v1[] = v2 isa Base.RefValue ? v2[] : v2
+    return nothing
+end
+
+"""
     CacheIterator{F, G}
 
 An iterator that recursively iterate through the object's field hierarchy.
@@ -792,6 +820,7 @@ function stop(
         AbstractTimeVaryingInput,
         ClimaComms.AbstractCommsContext,
         ClimaComms.AbstractDevice,
+        ClimaComms.AbstractGraphContext,
         CC.Spaces.AbstractSpace,
         CC.Grids.AbstractGrid,
         UnionAll,
@@ -828,6 +857,9 @@ is_leaf(
     },
 ) = true
 
+# Mutable scalars are saved as the `Ref`, which `restore!` sets in place
+is_leaf(::Base.RefValue{<:Number}) = true
+
 # Catch all for everything else
 is_leaf(::Any) = false
 
@@ -859,7 +891,6 @@ function get_cache_ignore(::Interfacer.AbstractAtmosSimulation)
         :ghost_buffer,
         :hyperdiffusion_ghost_buffer,
         :data_handler,
-        :graph_context,
         :dt,
         # RRTMGP 0.22 working buffers allocated with `undef` and rewritten on every
         # radiation solve. Persisting them would save GPU garbage, not meaningful state;

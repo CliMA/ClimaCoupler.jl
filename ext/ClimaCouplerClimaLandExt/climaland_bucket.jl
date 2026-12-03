@@ -566,7 +566,7 @@ function Checkpointer.restore_cache!(sim::BucketSimulation, new_cache)
         old_cache,
         new_cache,
         comms_ctx,
-        ignore = Set([:rc, :params, :dss_buffer_2d, :dss_buffer_3d, :graph_context]),
+        ignore = Set([:rc, :params, :dss_buffer_2d, :dss_buffer_3d]),
     )
 end
 

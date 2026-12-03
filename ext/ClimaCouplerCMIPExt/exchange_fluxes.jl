@@ -517,36 +517,6 @@ function cartesian_to_contravariant!(ρτxz, ρτyz, uv_field, uv_basis)
 end
 
 """
-    scalar_weighted_dss!(field::CC.Fields.Field, buffer)
-
-Weighted DSS for a scalar field, bit-identical to `Spaces.weighted_dss!` but
-without loading `LocalGeometry` (which `dss_transform` does even for scalars,
-boxing a 22-float struct per perimeter node at `-O0`). Multiplies by
-`dss_weights` then reuses `buffer` for the unweighted topology DSS.
-"""
-function scalar_weighted_dss!(field::CC.Fields.Field, buffer)
-    isnothing(buffer) && return nothing
-    data = CC.Fields.field_values(field)
-    space = axes(field)
-    topo = CC.Spaces.topology(space)
-    device = ClimaComms.device(topo)
-    perimeter = CC.Topologies.Perimeter2D(size(data, 2))
-    dp = parent(data)
-    wp = parent(CC.Spaces.dss_weights(space))
-    @. dp = dp * wp
-    CC.Topologies.dss_load_perimeter_data!(device, buffer, data, perimeter)
-    CC.Topologies.dss_local_ghost!(device, buffer.perimeter_data, perimeter, topo)
-    CC.Topologies.fill_send_buffer!(device, buffer)
-    ClimaComms.start(buffer.graph_context)
-    CC.Topologies.dss_local!(device, buffer.perimeter_data, perimeter, topo)
-    ClimaComms.finish(buffer.graph_context)
-    CC.Topologies.load_from_recv_buffer!(device, buffer)
-    CC.Topologies.dss_ghost!(device, buffer.perimeter_data, perimeter, topo)
-    CC.Topologies.dss_unload_perimeter_data!(device, data, buffer, perimeter)
-    return nothing
-end
-
-"""
     flux_weight_coverage!(field, eg::ExchangeGrid, weight, buffer)
 
 Nodal coverage of the per-polygon flux weight `weight ∈ [0, 1]` on the SE
@@ -556,13 +526,13 @@ boundary space: the control-volume scatter of `weight` followed by
 """
 function flux_weight_coverage!(field, eg::ExchangeGrid, weight, buffer)
     scatter_polys_to_nodes!(se_nodal_vec(field), eg, weight)
-    scalar_weighted_dss!(field, buffer)
+    Utilities.apply_dss!(field, buffer)
     return field
 end
 
 # DSS a coverage-weighted scatter and divide by the coverage
 function _dss_and_normalize!(field, cov, buffer, z)
-    scalar_weighted_dss!(field, buffer)
+    Utilities.apply_dss!(field, buffer)
     @. field = ifelse(cov > 0, field / cov, z)
     return nothing
 end

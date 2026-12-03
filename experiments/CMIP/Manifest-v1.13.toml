@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "951f05b57eab21faac2376954a54c60b3e5a01ad"
+project_hash = "9fe4a1ec10668733d9b5351470f27787d332bf60"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -523,10 +523,11 @@ version = "0.6.13"
 
 [[deps.ClimaCore]]
 deps = ["Adapt", "BandedMatrices", "BlockArrays", "ClimaComms", "ClimaInterpolations", "CubedSphere", "DataStructures", "ForwardDiff", "GaussQuadrature", "GilbertCurves", "HDF5", "InteractiveUtils", "IntervalSets", "KrylovKit", "LLVM", "LazyBroadcast", "LinearAlgebra", "MultiBroadcastFusion", "NVTX", "PkgVersion", "Random", "RootSolvers", "SparseArrays", "StaticArrays", "Statistics", "UnrolledUtilities"]
-git-tree-sha1 = "112a748117ee23e54b282e0ecb6d9a2132673083"
-registries = "General"
+git-tree-sha1 = "4ce4fa3badcc184e0adefee04bb8bde4ff9841b5"
+repo-rev = "dy/one_pass_dss"
+repo-url = "https://github.com/CliMA/ClimaCore.jl"
 uuid = "d414da3d-4745-48bb-8d80-42e94e092884"
-version = "1.0.9"
+version = "1.1.0"
 weakdeps = ["CUDA", "Krylov", "Makie", "RecipesBase"]
 
     [deps.ClimaCore.extensions]

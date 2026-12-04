@@ -41,6 +41,7 @@ YAML = "ddb6d928-2868-570f-bddf-ab3f9cf99eb6"
 
 [sources]
 ClimaCoupler = {path = "../.."}
+ClimaSeaIce = {rev = "patch-1", url = "https://github.com/awiteck/ClimaSeaIce.jl"}
 
 [compat]
 ArgParse = "1"
@@ -67,7 +68,7 @@ Makie = "0.24 - 0.24.15"
 NCDatasets = "0.14"
 NVTX = "1"
 NaNStatistics = "0.6.58, 1"
-Oceananigans = "0.117.2, 0.118"
+Oceananigans = "0.119"
 Poppler_jll = "24"
 StaticArrays = "1.9.8"
 SurfaceFluxes = "1.2,1.3"

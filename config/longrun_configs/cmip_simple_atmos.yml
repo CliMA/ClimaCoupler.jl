@@ -40,7 +40,7 @@ seaice_progress_interval: "7days"
 start_date: "20100101"
 step_concurrently: true
 surface_setup: "PrescribedSurface"
-t_end: "1825days"
+t_end: "365days"
 time_varying_trace_gases: []
 topo_smoothing: true
 topography: "Earth"

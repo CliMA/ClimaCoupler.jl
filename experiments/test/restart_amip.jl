@@ -122,6 +122,14 @@ cs_two_steps2 = setup_and_run(two_steps)
             :src,                               # Source function workspace (includes sfc_source)
             :lon,                               # "required but unused" per RRTMGP comment
             :aero_size,                         # Partially filled; unused slots stay undef
+            # On GPUs, RRTMGP 1.2 solves the g-points in groups (`ngpt_groups > 1`)
+            # and samples each McICA cloud mask into the group workspace, so the
+            # `undef` cloud-state masks are never written there. In that workspace
+            # the shortwave optics of night columns are not recomputed, so they
+            # hold values from earlier solves, which a restart does not have.
+            :mask_lw,                           # McICA cloud mask (longwave)
+            :mask_sw,                           # McICA cloud mask (shortwave)
+            :gpt_groups,                        # Per-solve g-point group workspaces
         ],
     )
 

@@ -52,6 +52,14 @@ steps:
       - "julia -O0 --check-bounds=yes --project=experiments/CMIP/ -e 'using Pkg; Pkg.precompile()'"
       - "julia -O0 --check-bounds=yes --project=experiments/CMIP/ -e 'using Pkg; Pkg.status()'"
 
+      # The warmup images are only usable if they cache what production runs. Both
+      # drifts are silent -- a run just recompiles from scratch -- so check them here,
+      # where the CMIP environment is already instantiated. Model selections are type
+      # parameters, so a drifted config invalidates the whole cache.
+      - echo "--- Check the warmup configs and package versions against production"
+      - "julia -O0 --project=experiments/CMIP/ experiments/warmup/check_config_drift.jl"
+      - "julia -O0 --project=experiments/CMIP/ experiments/warmup/check_version_drift.jl"
+
       - echo "--- Instantiate test env"
       - "julia -O0 --project=test/ -e 'using Pkg; Pkg.develop(path=\".\")'"
       - |
@@ -159,7 +167,7 @@ steps:
           slurm_mem: 32GB
 
       - label: "GPU CMIP restarts (state and cache)"
-        command: "julia -O0 --color=yes --project=experiments/CMIP/ experiments/test/restart_cmip.jl"
+        command: "julia -O0 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/test/restart_cmip.jl"
         retry: *retry_policy
         env:
           CLIMACOMMS_DEVICE: "CUDA"

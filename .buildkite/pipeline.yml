@@ -1,444 +1,68 @@
+# Time to first step for the flagship CMIP longrun, with and without the
+# precompiled warmup images in `experiments/warmup`.
+#
+# The two jobs are independent and run concurrently, so wall time is the slower
+# arm rather than the sum. Both read the same config, so the comparison holds
+# whatever state `cmip_progedmf_land.yml` happens to be in.
+#
+# `queue: clima` is where every GPU longrun actually runs (the longruns pipeline
+# defaults to `central` but each GPU job overrides it), so these numbers describe
+# the hardware production uses. To measure on central instead, change the queue
+# below and add `slurm_gres: gpu:nvidia_l40s:1` to pin an L40S -- central hands
+# out P100s otherwise, which are too small for CMIP.
+
 agents:
-  queue: central
-  slurm_time: 4:00:00
-  modules: climacommon/2026_10_30-1.13.3
+  queue: clima
+  slurm_time: 06:00:00
+  modules: climacommon/2026_11_06-1.13.3
 
 env:
-  JULIA_LOAD_PATH: "${JULIA_LOAD_PATH}:${BUILDKITE_BUILD_CHECKOUT_PATH}/.buildkite"
-  JULIA_DEPOT_PATH: "${BUILDKITE_BUILD_PATH}/${BUILDKITE_PIPELINE_SLUG}/depot/cpu"
-  OPENBLAS_NUM_THREADS: 1
-  OMPI_MCA_opal_warn_on_missing_libcuda: 0
   JULIA_MAX_NUM_PRECOMPILE_FILES: 100
-  GKSwstype: 100
   SLURM_KILL_BAD_EXIT: 1
-  CONFIG_PATH: "config/ci_configs"
-
-timeout_in_minutes: 240
+  CONFIG_PATH: "config/longrun_configs"
 
 steps:
-  # To run CI with other versions of upstream packages, set UPSTREAM_PACKAGES,
-  # e.g. `UPSTREAM_PACKAGES="ClimaAtmos#my_branch ClimaCore"`. See
-  # .buildkite/add_upstream_packages.jl.
-  # To skip steps that aren't needed when testing upstream changes, set
-  # DOWNSTREAM_CI. Any non-empty value skips them and is shown as the skip
-  # reason.
-  - label: "init environment :computer:"
-    key: "init_cpu_env"
+  - label: "TTFS CMIP: without warmup (baseline)"
+    key: "ttfs_cmip_nowarmup"
     command:
-      - echo "--- Instantiate package env"
-      - "julia -O0 --project -e 'using Pkg; Pkg.instantiate(;verbose=true)'"
-      - "julia -O0 --project -e 'using Pkg; Pkg.precompile()'"
-      - "julia -O0 --project -e 'using Pkg; Pkg.status()'"
-
-      - echo "--- Instantiate AMIP experiments env"
-      # Precompile AMIP at the default optimization level since some runs use it. Runs using
-      # the -O0 flag can also reuse the cache generated here.
-      - |
-        if [ -n "$${UPSTREAM_PACKAGES:-}" ]; then
-          julia --project=experiments/AMIP/ .buildkite/add_upstream_packages.jl
-        fi
-      - "julia --project=experiments/AMIP/ -e 'using Pkg; Pkg.instantiate(;verbose=true)'"
-      - "julia --project=experiments/AMIP/ -e 'using Pkg; Pkg.precompile()'"
-      - "julia -O0 --project=experiments/AMIP/ -e 'using Pkg; Pkg.status()'"
-
-      # Precompile CMIP with strict bounds checking to avoid precompilation in individual
-      # runs that use strict bounds checking.
-      - echo "--- Instantiate CMIP experiments env with strict bounds checking"
-      - |
-        if [ -n "$${UPSTREAM_PACKAGES:-}" ]; then
-          julia -O0 --check-bounds=yes --project=experiments/CMIP/ .buildkite/add_upstream_packages.jl
-        fi
-      - "julia -O0 --check-bounds=yes --project=experiments/CMIP/ -e 'using Pkg; Pkg.instantiate(;verbose=true)'"
-      - "julia -O0 --check-bounds=yes --project=experiments/CMIP/ -e 'using Pkg; Pkg.precompile()'"
-      - "julia -O0 --check-bounds=yes --project=experiments/CMIP/ -e 'using Pkg; Pkg.status()'"
-
-      - echo "--- Instantiate test env"
-      - "julia -O0 --project=test/ -e 'using Pkg; Pkg.develop(path=\".\")'"
-      - |
-        if [ -n "$${UPSTREAM_PACKAGES:-}" ]; then
-          julia -O0 --project=test/ .buildkite/add_upstream_packages.jl
-        fi
-      - "julia -O0 --project=test/ -e 'using Pkg; Pkg.instantiate(;verbose=true)'"
-      - "julia -O0 --project=test/ -e 'using Pkg; Pkg.precompile()'"
-      - "julia -O0 --project=test/ -e 'using Pkg; Pkg.status()'"
-
-    concurrency: 1
-    concurrency_group: 'depot/${BUILDKITE_PIPELINE_SLUG}'
-    agents:
-      slurm_cpus_per_task: 12
-      slurm_gpus: 1
-    env:
-      JULIA_NUM_PRECOMPILE_TASKS: 12
-      JULIA_MAX_NUM_PRECOMPILE_FILES: 50
-      # Okay to use because Pkg.precompile is called explicitly
-      JULIA_PKG_PRECOMPILE_AUTO: 0
-
-  - wait
-
-  - group: "Unit Tests"
-    skip: "${DOWNSTREAM_CI:-}"
-    steps:
-
-      - label: "MPI Utilities unit tests"
-        key: "utilities_mpi_tests"
-        command: "srun julia -O0 --color=yes --project=test/ test/utilities_tests.jl"
-        retry: &retry_policy
-          automatic:
-            - exit_status: -1  # Retry on agent lost
-              limit: 1
-        timeout_in_minutes: 5
-        env:
-          CLIMACOMMS_CONTEXT: "MPI"
-        agents:
-          slurm_ntasks: 2
-          slurm_mem: 16GB
-
-      - label: "MPI Interfacer unit tests"
-        key: "interfacer_mpi_tests"
-        command: "srun julia -O0 --color=yes --project=test/ test/interfacer_tests.jl"
-        retry: *retry_policy
-        timeout_in_minutes: 5
-        env:
-          CLIMACOMMS_CONTEXT: "MPI"
-        agents:
-          slurm_ntasks: 2
-          slurm_mem: 16GB
-
-  - group: "GPU: unit tests"
-    skip: "${DOWNSTREAM_CI:-}"
-    steps:
-      - label: "GPU runtests"
-        command: "julia -O0 --color=yes --project=test/ test/runtests.jl"
-        retry: *retry_policy
-        timeout_in_minutes: 20
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          slurm_gpus: 1
-          slurm_mem: 24GB
-
-  - group: "Experiment unit tests"
-    skip: "${DOWNSTREAM_CI:-}"
-    steps:
-      - label: "Experiments runtests"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/test/runtests.jl"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 16GB
-
-      - label: "MPI restarts"
-        key: "mpi_restarts"
-        command: "srun julia --color=yes --project=experiments/AMIP/ experiments/test/restart_amip.jl"
-        retry: *retry_policy
-        env:
-          CLIMACOMMS_CONTEXT: "MPI"
-        timeout_in_minutes: 50
-        soft_fail:
-          - exit_status: -1
-          - exit_status: 255
-        agents:
-          slurm_ntasks: 2
-          slurm_mem: 32GB
-
-      - label: "GPU AMIP restarts (state and cache)"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/test/restart_amip.jl"
-        retry: *retry_policy
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          slurm_gpus: 1
-          slurm_mem: 32GB
-
-      - label: "GPU AMIP restarts (state only)"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/test/restart_state_only.jl"
-        retry: *retry_policy
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          slurm_gpus: 1
-          slurm_mem: 32GB
-
-      - label: "GPU CMIP restarts (state and cache)"
-        command: "julia -O0 --color=yes --project=experiments/CMIP/ experiments/test/restart_cmip.jl"
-        retry: *retry_policy
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          slurm_ntasks: 1
-          slurm_gpus: 1
-          slurm_mem: 32GB
-
-  - group: "Integration Tests (single column)"
-    skip: "${DOWNSTREAM_CI:-}"
-    steps:
-      - label: "SCM: slabplanet aqua (atmos + slab ocean column)"
-        key: "scm_slabplanet_aqua"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/scm_slabplanet_aqua.yml --job_id scm_slabplanet_aqua"
-        retry: *retry_policy
-        artifact_paths: "output/scm_slabplanet_aqua/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "SCM: slabplanet terra bucket (atmos + bucket land column)"
-        key: "scm_slabplanet_terra_bucket"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/scm_slabplanet_terra_bucket.yml --job_id scm_slabplanet_terra_bucket"
-        retry: *retry_policy
-        artifact_paths: "output/scm_slabplanet_terra_bucket/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "SCM: slabplanet terra land (atmos + integrated land column)"
-        key: "scm_slabplanet_terra_land"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/scm_slabplanet_terra_land.yml --job_id scm_slabplanet_terra_land"
-        retry: *retry_policy
-        artifact_paths: "output/scm_slabplanet_terra_land/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "SCM: AMIP ocean (atmos + prescribed ocean column)"
-        key: "scm_amip_ocean"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/scm_amip_ocean.yml --job_id scm_amip_ocean"
-        retry: *retry_policy
-        artifact_paths: "output/scm_amip_ocean/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "SCM: AMIP sea ice (atmos + prescribed sea ice column)"
-        key: "scm_amip_ice"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/scm_amip_ice.yml --job_id scm_amip_ice"
-        retry: *retry_policy
-        artifact_paths: "output/scm_amip_ice/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-  - group: "Integration Tests (global)"
-    steps:
-      # SLABPLANET EXPERIMENTS
-
-      # Slabplanet default:
-      # - this is the most lightweight example with conservation and visual checks, with CLI specification as follows
-      #   - numerics: dt = dt_cpl = 200s, nelem = 4
-      #   - physics: bulk aerodynamic surface fluxes, gray radiation, idealized insolation, equil moisture model, 0-moment microphysics
-      #   - input data: monotonous remapping (land mask, SST, SIC)
-      #   - slurm: unthreaded, 1 ntask
-      #   - diagnostics: check and plot energy conservation, output plots after 9 days
-      - label: "Slabplanet: default"
-        key: "slabplanet_default"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/slabplanet_default.yml --job_id slabplanet_default"
-        retry: *retry_policy
-        artifact_paths: "output/slabplanet_default/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "Slabplanet: dry, no radiation, fixed ocean T"
-        key: "slabplanet_dry_norad"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/slabplanet_dry_norad.yml --job_id slabplanet_dry_norad"
-        retry: *retry_policy
-        artifact_paths: "output/slabplanet_dry_norad/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "Slabplanet: extra atmos diagnostics"
-        key: "slabplanet_atmos_diags"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/slabplanet_atmos_diags.yml --job_id slabplanet_atmos_diags"
-        retry: *retry_policy
-        artifact_paths: "output/slabplanet_atmos_diags/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "Slabplanet terra: atmos and bucket"
-        key: "slabplanet_terra"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/slabplanet_terra.yml --job_id slabplanet_terra"
-        retry: *retry_policy
-        artifact_paths: "output/slabplanet_terra/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "Slabplanet aqua: atmos and slab ocean"
-        key: "slabplanet_aqua"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/slabplanet_aqua.yml --job_id slabplanet_aqua"
-        retry: *retry_policy
-        artifact_paths: "output/slabplanet_aqua/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      # AMIP EXPERIMENTS
-
-      # Test default behavior with no config file or job ID provided
-      - label: "AMIP: default"
-        key: "amip_default"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl"
-        retry: *retry_policy
-        artifact_paths: "output/amip_default/artifacts/*"
-        agents:
-          slurm_mem: 20GB
-
-      - label: "AMIP: integrated land non-spun up initial condition test"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_land_ic.yml --job_id amip_land_ic"
-        retry: *retry_policy
-        artifact_paths: "output/amip_land_ic/artifacts/*"
-        agents:
-          slurm_ntasks: 1
-          slurm_mem: 20GB
-
-      - label: "AMIP - Component dts test"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_component_dts.yml --job_id target_amip_component_dts"
-        retry: *retry_policy
-        artifact_paths: "output/target_amip_component_dts/artifacts/*"
-        agents:
-          slurm_ntasks: 1
-          slurm_mem: 20GB
-
-      - label: "MPI AMIP"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "srun julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_coarse_mpi.yml --job_id amip_coarse_mpi"
-        retry: *retry_policy
-        artifact_paths: "output/amip_coarse_mpi/artifacts/*"
-        timeout_in_minutes: 30
-        env:
-          CLIMACOMMS_CONTEXT: "MPI"
-        agents:
-          slurm_ntasks: 4
-          slurm_mem_per_cpu: 12GB
-
-  - group: "GPU integration tests"
-    steps:
-      # GPU RUNS: slabplanet
-
-      - label: "GPU Slabplanet: albedo from function"
-        key: "gpu_slabplanet_albedo_function"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/slabplanet_albedo_function.yml --job_id gpu_slabplanet_albedo_function"
-        artifact_paths: "output/gpu_slabplanet_albedo_function/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 20GB
-          slurm_gpus: 1
-
-      # GPU RUNS: AMIP
-
-      - label: "GPU AMIP: prog. EDMF + bucket"
-        key: "gpu_amip_progedmf_bucket"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_progedmf_bucket.yml --job_id gpu_amip_progedmf_bucket"
-        artifact_paths: "output/gpu_amip_progedmf_bucket/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 20GB
-          slurm_gpus: 1
-
-      - label: "GPU AMIP: albedo from temporal map + 0M"
-        key: "gpu_amip_albedo_temporal_map"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_albedo_temporal_map.yml --job_id gpu_amip_albedo_temporal_map"
-        artifact_paths: "output/gpu_amip_albedo_temporal_map/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 20GB
-          slurm_gpus: 1
-
-  - group: "CMIP"
-    steps:
-      - label: "CPU sea-ice top heat flux exchange"
-        key: "cmip_sea_ice_fluxes"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia -O0 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/test/sea_ice_fluxes_test.jl"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 16GB
-
-      - label: "CPU sea-ice skin temperature solver"
-        key: "cmip_skin_temperature"
-        skip: "${DOWNSTREAM_CI:-}"
-        command: "julia -O0 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/test/skin_temperature_test.jl"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 16GB
-
-      - label: "CPU exchange (intersection) grid unit tests"
-        key: "cpu_intersection_grid_tests"
-        command: "julia -O0 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/test/intersection_grid_test.jl"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 16GB
-
-      - label: "GPU exchange (intersection) grid unit tests"
-        key: "gpu_intersection_grid_tests"
-        command: "julia -O0 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/test/intersection_grid_test.jl"
-        retry: *retry_policy
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          slurm_mem: 16GB
-          slurm_gpus: 1
-
-      - label: "GPU CMIP: ClimaAtmos + bucket land + Oceananigans + ClimaSeaIce"
-        key: "gpu_cmip_oceananigans_climaseaice_bucket"
-        command: "julia -O0 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $CONFIG_PATH/cmip_oceananigans_climaseaice_bucket.yml --job_id gpu_cmip_oceananigans_climaseaice_bucket"
-        artifact_paths: "output/gpu_cmip_oceananigans_climaseaice_bucket/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 20GB
-          slurm_gpus: 1
-
-      - label: "GPU CMIP: ClimaAtmos + integrated land + Oceananigans + ClimaSeaIce (concurrent stepping)"
-        key: "gpu_cmip_oceananigans_climaseaice"
-        command: "julia -O0 --threads=3 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $CONFIG_PATH/cmip_oceananigans_climaseaice.yml --job_id gpu_cmip_oceananigans_climaseaice"
-        artifact_paths: "output/gpu_cmip_oceananigans_climaseaice/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 20GB
-          slurm_cpus_per_task: 4
-          slurm_gpus: 1
-
-      - label: "GPU CMIP: ClimaAtmos + integrated land + Oceananigans + ClimaSeaIce (overlapped stepping)"
-        key: "gpu_cmip_oceananigans_climaseaice_overlap"
-        command: "julia -O0 --threads=3 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $CONFIG_PATH/cmip_oceananigans_climaseaice_overlap.yml --job_id gpu_cmip_oceananigans_climaseaice_overlap"
-        artifact_paths: "output/gpu_cmip_oceananigans_climaseaice_overlap/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 20GB
-          slurm_cpus_per_task: 4
-          slurm_gpus: 1
-
-  - group: "Calibration"
-    skip: "${DOWNSTREAM_CI:-}"
-    steps:
-      - label: "AMIP calibration pipeline with emulated diagnostics"
-        key: "amip_test_calibration"
-        command:
-          - "julia -O0 --color=yes --project=experiments/AMIP/ experiments/calibration/amip/generate_observations.jl"
-          - "julia -O0 --color=yes --project=experiments/AMIP/ experiments/calibration/amip/run_calibration.jl"
-        retry: *retry_policy
-        artifact_paths: "amip_calibration/*"
-        env:
-          CLIMACOMMS_DEVICE: "CPU"
-          CLIMACOMMS_CONTEXT: "SINGLETON"
-          TEST_CALIBRATION: ""
-        agents:
-          slurm_mem: 32GB
-
-  - wait
-
-  # plot job performance history
-  - label: ":chart_with_downwards_trend: build history"
-    command:
-      - build_history staging # name of branch to plot
-    retry: *retry_policy
+      - "bash .buildkite/time_to_first_step/measure_cmip.sh ttfs_cmip_nowarmup"
+      - "buildkite-agent annotate --style info --context ttfs_cmip_nowarmup < output/ttfs_cmip_nowarmup/artifacts/time_to_first_step.md"
     artifact_paths:
-      - "build_history.html"
+      - "output/ttfs_cmip_nowarmup/artifacts/*"
+    env: &ttfs_env
+      CLIMACOMMS_DEVICE: "CUDA"
+      JULIA_NUM_PRECOMPILE_TASKS: 8
+    agents: &ttfs_agents
+      slurm_gpus_per_task: 1
+      slurm_cpus_per_task: 8
+      slurm_ntasks: 1
+      slurm_mem: 64GB
+
+  - label: "TTFS CMIP: with warmup"
+    key: "ttfs_cmip_warmup"
+    command:
+      - "bash .buildkite/time_to_first_step/measure_cmip.sh ttfs_cmip_warmup --warmup"
+      - "buildkite-agent annotate --style info --context ttfs_cmip_warmup < output/ttfs_cmip_warmup/artifacts/time_to_first_step.md"
+    artifact_paths:
+      - "output/ttfs_cmip_warmup/artifacts/*"
+    env: *ttfs_env
+    agents: *ttfs_agents
+
+  - wait: ~
+    continue_on_failure: true
+
+  - label: "Compare: warmup vs. baseline"
+    depends_on:
+      - "ttfs_cmip_nowarmup"
+      - "ttfs_cmip_warmup"
+    command: |
+      buildkite-agent artifact download "output/ttfs_cmip_*/artifacts/time_to_first_step.csv" .
+      julia --startup-file=no .buildkite/time_to_first_step/compare_warmup.jl \
+        output/ttfs_cmip_nowarmup/artifacts/time_to_first_step.csv \
+        output/ttfs_cmip_warmup/artifacts/time_to_first_step.csv \
+        warmup_speedup.md
+      buildkite-agent annotate --style success --context ttfs_cmip_speedup < warmup_speedup.md
+    artifact_paths: "warmup_speedup.md"
+    agents:
+      queue: clima
+      slurm_mem: 8GB

@@ -24,8 +24,8 @@ where:
 - ``\alpha`` is the ocean albedo
 - ``SW_d`` is the downwelling shortwave radiation [W/m²]
 - ``LW_d`` is the downwelling longwave radiation [W/m²]
-- ``LW_u`` is the upwelling longwave radiation [W/m²] (calculated as
-  ``\epsilon \sigma T^4``)
+- ``LW_u`` is the upwelling longwave radiation [W/m²], calculated as
+  ``\epsilon \sigma T^4``
 
 The model assumes a well-mixed surface layer of fixed depth and computes the
 temperature evolution based on the net energy flux into the ocean. The ocean
@@ -88,9 +88,9 @@ F_{\text{conductive}} = \frac{k_{\text{ice}}}{h} (T_{\text{base}} - T_{\text{sfc
 ```
 
 where:
-- ``T_{\text{bulk}}`` is the bulk ice temperature [K] (prognostic variable)
-- ``T_{\text{sfc}}`` is the ice surface temperature [K] (diagnostic,
-  extrapolated from ``T_{\text{bulk}}`` and ``T_{\text{base}}``)
+- ``T_{\text{bulk}}`` is the bulk ice temperature [K], a prognostic variable
+- ``T_{\text{sfc}}`` is the ice surface temperature [K], diagnosed by
+  extrapolating from ``T_{\text{bulk}}`` and ``T_{\text{base}}``
 - ``T_{\text{base}}`` is the prescribed temperature at the ice base (sea water
   temperature) [K]
 - ``k_{\text{ice}}`` is the thermal conductivity of sea ice [W/(m·K)]

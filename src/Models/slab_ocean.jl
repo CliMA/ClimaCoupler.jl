@@ -46,15 +46,15 @@ Initialize the `OceanSlabParameters` object with the coupled parameters.
 
 # Arguments
 - `coupled_param_dict`: a dictionary of coupled parameters (required)
-- `h`: depth of the ocean [m] (default: 20)
-- `ρ`: density of the ocean [kg / m3] (default: 1500)
-- `c`: specific heat of the ocean [J / kg / K] (default: 800)
-- `T_init`: initial temperature of the ocean [K] (default: 271)
-- `z0m`: roughness length for momentum [m] (default: 5e-4)
-- `z0b`: roughness length for heat [m] (default: 5e-4)
-- `α`: albedo of the ocean [0, 1] (default: `idealized_ocean_albedo` from the param dict)
+- `h`: depth of the ocean [m]; default: 20
+- `ρ`: density of the ocean [kg / m3]; default: 1500
+- `c`: specific heat of the ocean [J / kg / K]; default: 800
+- `T_init`: initial temperature of the ocean [K]; default: 271
+- `z0m`: roughness length for momentum [m]; default: 5e-4
+- `z0b`: roughness length for heat [m]; default: 5e-4
+- `α`: albedo of the ocean [0, 1]; default: `idealized_ocean_albedo` from the param dict
 - `ϵ`: emissivity of the ocean (default: 1)
-- `evolving_switch`: switch to turn off the evolution of the ocean temperature [0 or 1] (default: 1)
+- `evolving_switch`: switch to turn off the evolution of the ocean temperature [0 or 1]; default: 1
 
 # Returns
 - `OceanSlabParameters{FT}`: an `OceanSlabParameters` object

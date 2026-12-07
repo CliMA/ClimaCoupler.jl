@@ -88,14 +88,14 @@ temperature T_melt to prevent the surface temperature from exceeding the
 melting point under heating fluxes.
 
 # Arguments
-- `R`: Conductive resistance of the column [m² K W⁻¹] (snow and ice in series)
+- `R`: Conductive resistance of the column [m² K W⁻¹], with snow and ice in series
 - `T_i`: Internal (ice-ocean interface) temperature [K]
 - `σ`: Stefan-Boltzmann constant [W m⁻² K⁻⁴]
 - `ϵ`: Surface emissivity [-]
 - `SW_d`: Downward shortwave radiation [W m⁻²]
 - `LW_d`: Downward longwave radiation [W m⁻²]
 - `α_albedo`: Surface albedo [-]
-- `T_melt`: Melting temperature [K] (typically 273.15 K for freshwater ice)
+- `T_melt`: Melting temperature [K], typically 273.15 K for freshwater ice
 """
 function update_T_sfc(R, T_i, σ, ϵ, SW_d, LW_d, α_albedo, T_melt)
     return function (ζ, param_set, thermo_params_callback, inputs, scheme, u_star, z0m, z0s)

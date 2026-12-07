@@ -57,21 +57,31 @@ tests (coupled simulations).
 
 ### Formatting check
 
-The `JuliaFormatter` test checks if the PR is correctly formatted according to
-the project's style guidelines. The previous `.dev/climaformat.jl` script has
-been discontinued in favor of using the JuliaFormatter package directly.
+The `Prek checks` workflow runs the hooks defined in
+[`.pre-commit-config.yaml`](https://github.com/CliMA/ClimaCoupler.jl/blob/main/.pre-commit-config.yaml)
+on every file. They format Julia code with JuliaFormatter (pinned in the
+`.dev/format/` environment), trim trailing whitespace, fix missing final
+newlines, validate TOML and YAML, and flag `[units] (text)` patterns that
+Documenter would parse as links.
 
-To format your code, first add JuliaFormatter to your base environment:
+To run the same checks locally on each commit, install
+[`prek`](https://prek.j178.dev) and the git hooks once:
 
 ```sh
-julia -e 'using Pkg; Pkg.add(PackageSpec("JuliaFormatter", v"2.10.1"))'
+uv tool install prek  # or see https://prek.j178.dev for other install options
+prek install
 ```
 
-Then, in a Julia REPL, run:
+Hooks then run on your staged files at every `git commit`. If a hook modifies
+files, the commit is aborted; review the changes, `git add` them, and commit
+again. To check the whole repository, run:
 
-```julia
-using JuliaFormatter; format(".")
+```sh
+prek run --all-files
 ```
+
+`pre-commit` also works if you already use it; `prek` is a drop-in replacement.
+The JuliaFormatter hook requires `julia` on your `PATH`.
 
 
 ### Documentation

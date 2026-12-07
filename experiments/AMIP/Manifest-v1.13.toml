@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "de4c2796c1876e64de396fd0f957c5e3700148ff"
+project_hash = "cbb72e5bbb71d44d869a81942c621039b26dae94"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -494,7 +494,7 @@ weakdeps = ["GeoMakie", "Makie"]
 deps = ["Adapt", "ArgParse", "Artifacts", "ClimaComms", "ClimaCore", "ClimaDiagnostics", "ClimaInitialConditions", "ClimaInterpolations", "ClimaParams", "ClimaTimeSteppers", "ClimaUtilities", "CloudMicrophysics", "Dates", "ForwardDiff", "Insolation", "Interpolations", "JLD2", "LazyArtifacts", "LazyBroadcast", "LinearAlgebra", "Logging", "NCDatasets", "NVTX", "NullBroadcasts", "RRTMGP", "Random", "SparseMatrixColorings", "StaticArrays", "Statistics", "SurfaceFluxes", "Thermodynamics", "UnrolledUtilities", "YAML"]
 path = "../../../ClimaAtmos.jl"
 uuid = "b2c96348-7fb7-4fe0-8da9-78d88439e717"
-version = "0.43.1"
+version = "0.43.2"
 
     [deps.ClimaAtmos.extensions]
     ClimaAtmosFlux = "Flux"
@@ -668,8 +668,9 @@ version = "0.1.35"
 
 [[deps.CloudMicrophysics]]
 deps = ["Adapt", "ClimaParams", "DocStringExtensions", "FastGaussQuadrature", "ForwardDiff", "InteractiveUtils", "LazyArtifacts", "LogExpFunctions", "RootSolvers", "SpecialFunctions", "StaticArrays", "Thermodynamics", "UnrolledUtilities"]
-git-tree-sha1 = "f1c48d9d03df80052c21f16d7616b94b9dd76109"
-registries = "General"
+git-tree-sha1 = "d2dafe92c1eb393a34c7e6cecf9bf864c7c3eb11"
+repo-rev = "21278c098e16694af49d79c898a793d25248eb8b"
+repo-url = "https://github.com/CliMA/CloudMicrophysics.jl"
 uuid = "6a9e3e04-43cd-43ba-94b9-e8782df3c71b"
 version = "0.51.1"
 

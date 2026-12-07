@@ -33,8 +33,14 @@ end
 @safetestset "TimeManager tests" begin
     include("timemanager_tests.jl")
 end
+@safetestset "Checkpointer tests" begin
+    include("checkpointer_tests.jl")
+end
 @safetestset "FieldExchanger tests" begin
     include("field_exchanger_tests.jl")
+end
+@safetestset "Overlapped slow-surface schedule tests" begin
+    include("overlap_schedule_tests.jl")
 end
 @safetestset "FluxCalculator tests" begin
     include("flux_calculator_tests.jl")

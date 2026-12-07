@@ -59,7 +59,7 @@ function horizontal_ocean_grid(
     ocean_grid::Symbol;
     z,
     Nz,
-    halo = (5, 5, 4),
+    halo = (5, 5, 5),
     active_cells_map = true,
     minimum_depth = 10,
     interpolation_passes = 10,
@@ -118,7 +118,7 @@ function ocean_simulation(
     substeps = simple_ocean ? 70 : 150
 
     active_cells_map = !simple_ocean
-    zstar = !simple_ocean
+    zstar = true
 
     z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = zstar)
     grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz, active_cells_map)
@@ -154,11 +154,13 @@ dispatch in coupling.
 - `simple_ocean`: Whether to use a simple ocean model setup (default: `false`)
 - `ocean_grid`: Horizontal grid for Oceananigans (`:one_deg_tripolar` or `:orca`, default: `:one_deg_tripolar`)
 - `depth`: Maximum ocean depth in metres (default: 5500 m for EN4 compatibility)
+- `Nz`: Number of vertical levels (default: 60); 10 or fewer use `simplified_ocean_closure`
 - `dt`: Time step (default: `1800.0` seconds, or 30 minutes)
 - `comms_ctx`: Communication context (default: `ClimaComms.context()`)
 - `FT_ocean`: Float type for the ocean simulation (default: `Float64`)
 - `coupled_param_dict`: Coupled parameter dictionary (default: created from `ClimaParams.create_toml_dict(FT)`)
-- `ocean_diagnostic_interval`: Interval for ocean diagnostics (default: `"1days"`)
+- `ocean_diagnostic_interval`: Interval for ocean surface diagnostics (default: `"1days"`)
+- `ocean_3d_diagnostic_interval`: Interval for 3D ocean diagnostics (default: `ocean_diagnostic_interval`)
 - `ocean_diagnostic_mode`: Mode for ocean diagnostics (default: `:average`)
 
 Specific details about the default model configuration
@@ -174,11 +176,13 @@ function OceananigansSimulation(
     ocean_grid = :one_deg_tripolar,
     use_intersection_grid = true,
     depth = 5500,
+    Nz = 60,
     dt = 1800.0, # 30 minutes
     comms_ctx = ClimaComms.context(),
     FT_ocean = Float64, # Use Float64 for the ocean to avoid precision issues
     coupled_param_dict = CP.create_toml_dict(FT_ocean),
     ocean_diagnostic_interval = "1days",
+    ocean_3d_diagnostic_interval = ocean_diagnostic_interval,
     ocean_diagnostic_mode = :average,
     extra_kwargs...,
 ) where {FT}
@@ -193,12 +197,9 @@ function OceananigansSimulation(
     OC.Oceananigans.defaults.planet_radius = coupled_param_dict["planet_radius"]
 
     # Create ocean simulation
-    closure = if simple_ocean
-        @info "Using simpler ocean setup; to be used for software testing only."
-        simplified_ocean_closure()
-    else
-        default_one_degree_closure()
-    end
+    simple_ocean && @info "Using simpler ocean setup; to be used for software testing only."
+    closure =
+        simple_ocean || Nz <= 10 ? simplified_ocean_closure() : default_one_degree_closure()
 
     if tspan[1] isa ITime
         # create a model clock that uses DateTime, for compatibility with ITime.
@@ -234,6 +235,7 @@ function OceananigansSimulation(
         simple_ocean,
         closure,
         depth,
+        Nz,
         # need to pass ρ₀ explicitly because it isn't in `Oceananigans.defaults`:
         reference_density = ocean_properties.reference_density,
     )
@@ -266,6 +268,7 @@ function OceananigansSimulation(
         sim;
         output_dir,
         interval = TimeManager.time_to_period(ocean_diagnostic_interval),
+        interval_3d = TimeManager.time_to_period(ocean_3d_diagnostic_interval),
         mode = ocean_diagnostic_mode,
     )
 
@@ -348,8 +351,8 @@ The `Interfacer.remap!` methods in `climaocean_helpers.jl` accept
 When `use_intersection_grid = true` and the setup supports it (a
 `SpectralElementSpace2D` boundary space on a single process), the returned
 NamedTuple additionally carries the device-resident [`ExchangeGrid`](@ref),
-the static `wet_ocean_fraction` field (DSS'd nodal ratio of wet to geometric
-coverage), the per-polygon flux states and boundary-space flux scratch, and
+the static `wet_ocean_fraction` field (DSS'd nodal wet coverage), the
+per-polygon flux states and boundary-space flux scratch, and
 `use_exchange_grid::Bool` indicating the exchange-grid path is active.
 """
 function construct_remapper(grid_oc, boundary_space; use_intersection_grid = true)
@@ -425,15 +428,6 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
             F_turb_moisture = CC.Fields.zeros(boundary_space),
         )
         flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh)
-
-        # FLUX CLAMP HACK:
-        # Per-node bounds used to keep the normalized flux scatter inside the
-        # range of the polygon values it averages (`_clamp_to_poly_range!`).
-        limiter_scratch = (;
-            lo = CC.Fields.zeros(boundary_space),
-            hi = CC.Fields.zeros(boundary_space),
-            cnt = CC.Fields.zeros(boundary_space),
-        )
     else
         exchange_grid = nothing
         wet_ocean_fraction = nothing
@@ -442,7 +436,6 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
         weight_cov_scratch = nothing
         flux_scratch = nothing
         flux_dss_buffer = nothing
-        limiter_scratch = nothing # FLUX CLAMP HACK
     end
     uv_basis = uv_basis_coefficients(boundary_space)
 
@@ -464,7 +457,6 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
         weight_cov_scratch,
         flux_scratch,
         flux_dss_buffer,
-        limiter_scratch, # FLUX CLAMP HACK
         uv_basis,
         use_exchange_grid,
     )
@@ -494,23 +486,30 @@ function FieldExchanger.resolve_area_fractions!(
 end
 
 """
+    exchange_ice_fraction!(ice_fraction, remapping, ice_sim)
+
+Sea-ice area fraction on the boundary space: the ice model's concentration.
+"""
+exchange_ice_fraction!(ice_fraction, remapping, ice_sim) =
+    Interfacer.get_field!(ice_fraction, ice_sim, Val(:ice_concentration))
+
+"""
     FieldExchanger.align_surface_fractions!(ocean_sim::OceananigansSimulation,
                                             cs::Interfacer.CoupledSimulation) -> Bool
 
 Ocean-bathymetry-authoritative surface fractions on the exchange grid.
 
-The static wet-ocean fraction (`remapping.wet_ocean_fraction`, derived from
-the intersection areas with the ocean's immersed wet mask and DSS'd onto the
-boundary space) partitions each boundary node into wet and land parts. Sea
-ice and open ocean subdivide the wet part; land fills the remainder:
+The static wet-ocean fraction (`remapping.wet_ocean_fraction`, the DSS'd
+coverage of the wet exchange-grid polygons) partitions each boundary node
+into wet and land parts. Sea ice and open ocean subdivide the wet part;
+land fills the remainder:
 
-    ice   = clamp(ice_concentration, 0, wet)
+    ice   = clamp(ice_coverage, 0, wet)
     ocean = wet - ice
     land  = 1 - wet
 
-so the three fractions sum to 1 identically and the flux weights are, by
-construction, consistent with where the ocean model actually has wet cells
-(issue #1838).
+so the three fractions sum to 1 identically, with `ice_coverage` from
+`exchange_ice_fraction!`.
 
 Returns `false` (falling back to the legacy ETOPO-based update) when the
 exchange grid is not active.
@@ -529,10 +528,9 @@ function FieldExchanger.align_surface_fractions!(
 
     if haskey(cs.model_sims, :ice_sim)
         ice_sim = cs.model_sims.ice_sim
-        Interfacer.get_field!(cs.fields.scalar_temp2, ice_sim, Val(:ice_concentration))
-        ice_concentration = cs.fields.scalar_temp2
-        @. cs.fields.scalar_temp3 = clamp(ice_concentration, FT(0), wet_fraction)
         ice_fraction = cs.fields.scalar_temp3
+        exchange_ice_fraction!(ice_fraction, ocean_sim.remapping, ice_sim)
+        @. ice_fraction = clamp(ice_fraction, FT(0), wet_fraction)
         Interfacer.update_field!(ice_sim, Val(:area_fraction), ice_fraction)
     else
         cs.fields.scalar_temp3 .= FT(0)
@@ -559,8 +557,12 @@ function FieldExchanger.align_surface_fractions!(
     cs.fields.ice_area_fraction .= ice_fraction
     cs.fields.ocean_area_fraction .= ocean_fraction
 
-    @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
-    @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    # Checking that the area fractions sum to 1 takes two global reductions,
+    # so the check runs at initialization.
+    if iszero(cs.step[])
+        @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+        @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    end
     return true
 end
 
@@ -588,6 +590,8 @@ NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::ITime)
     return nothing
 end
 
+Interfacer.is_overlapped(::OceananigansSimulation) = true
+
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:area_fraction}) = sim.area_fraction
 
 # TODO: Better values for these, read from ClimaParams
@@ -601,9 +605,27 @@ Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_momentum}) =
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:emissivity}) =
     eltype(sim.ocean.model)(0.97)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_direct_albedo}) =
-    eltype(sim.ocean.model)(0.011)
+    eltype(sim.ocean.model)(0.06)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_diffuse_albedo}) =
-    eltype(sim.ocean.model)(0.069)
+    eltype(sim.ocean.model)(0.06)
+
+"""
+    FieldExchanger.import_atmos_fields!(csf, sim::OceananigansSimulation, atmos_sim)
+
+Import `csf.SW_d_diffuse` [W m⁻²], the diffuse part of the downwelling shortwave
+`csf.SW_d`, which open water reflects with its diffuse albedo.
+"""
+function FieldExchanger.import_atmos_fields!(csf, ::OceananigansSimulation, atmos_sim)
+    Interfacer.get_field!(csf.SW_d_diffuse, atmos_sim, Val(:diffuse_fraction))
+    csf.SW_d_diffuse .*= csf.SW_d
+    return nothing
+end
+
+Interfacer.add_coupler_fields!(coupler_field_names, ::OceananigansSimulation) =
+    push!(coupler_field_names, :SW_d_diffuse)
+
+FieldExchanger.accumulated_coupler_fields(::OceananigansSimulation) =
+    (:SW_d, :SW_d_diffuse, :LW_d, :P_liq, :P_snow)
 
 # NOTE: This is 3D, but it will be remapped to 2D
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_temperature}) =
@@ -916,9 +938,19 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
         return push_exchange_radiation_to_ocean!(sim, csf)
     end
 
-    # Remap shortwave and longwave onto separate scratch fields
+    # Remap the shortwave and its diffuse part, then overwrite the shortwave with the part
+    # open water absorbs: the direct beam is reflected with the direct albedo and the
+    # diffuse part with the diffuse albedo
+    α_direct = Interfacer.get_field(sim, Val(:surface_direct_albedo)) # scalar
+    α_diffuse = Interfacer.get_field(sim, Val(:surface_diffuse_albedo)) # scalar
     Interfacer.remap!(sim.remapping.scratch_field_oc3, csf.SW_d, sim.remapping)
+    Interfacer.remap!(sim.remapping.scratch_field_oc2, csf.SW_d_diffuse, sim.remapping)
     remapped_SW_d = OC.interior(sim.remapping.scratch_field_oc3, :, :, 1)
+    remapped_SW_d_diffuse = OC.interior(sim.remapping.scratch_field_oc2, :, :, 1)
+    remapped_SW_absorbed = remapped_SW_d # overwritten in place
+    remapped_SW_absorbed .=
+        (1 - α_direct) .* (remapped_SW_d .- remapped_SW_d_diffuse) .+
+        (1 - α_diffuse) .* remapped_SW_d_diffuse
 
     Interfacer.remap!(sim.remapping.scratch_field_oc2, csf.LW_d, sim.remapping)
     remapped_LW_d = OC.interior(sim.remapping.scratch_field_oc2, :, :, 1)
@@ -926,14 +958,13 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     # Update only the part due to radiative fluxes. For the full update, the component due
     # to latent and sensible heat is missing and will be updated in update_turbulent_fluxes.
     (; σ, C_to_K) = sim.ocean_properties
-    α = Interfacer.get_field(sim, Val(:surface_direct_albedo)) # scalar
     ϵ = Interfacer.get_field(sim, Val(:emissivity)) # scalar
 
     # Compute radiative contribution.
     rad_T_flux = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
     rad_T_flux .=
         (1.0 .- ice_concentration) .* (
-            -(1 - α) .* remapped_SW_d .-
+            .-remapped_SW_absorbed .-
             ϵ * (
                 remapped_LW_d .-
                 σ .* (C_to_K .+ OC.interior(sim.ocean.model.tracers.T, :, :, Nz)) .^ 4
@@ -979,7 +1010,8 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     c_p = FT(sim.ocean_properties.heat_capacity)
     σ = FT(sim.ocean_properties.σ)
     C_to_K = FT(sim.ocean_properties.C_to_K)
-    α = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo))) # scalar
+    α_direct = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo))) # scalar
+    α_diffuse = FT(Interfacer.get_field(sim, Val(:surface_diffuse_albedo))) # scalar
     ϵ = FT(Interfacer.get_field(sim, Val(:emissivity))) # scalar
 
     # `update_sim!` runs before `compute_surface_fluxes!` in a coupling step,
@@ -992,14 +1024,21 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     fs.T_sfc .+= C_to_K
     gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
     gather_nodes_to_polys!(fs.SW_d, eg, se_nodal_vec(csf.SW_d))
+    SW_d_diffuse = fs.scratch2
+    gather_nodes_to_polys!(SW_d_diffuse, eg, se_nodal_vec(csf.SW_d_diffuse))
     gather_nodes_to_polys!(fs.LW_d, eg, se_nodal_vec(csf.LW_d))
     gather_nodes_to_polys!(fs.P_liq, eg, se_nodal_vec(csf.P_liq))
     gather_nodes_to_polys!(fs.P_snow, eg, se_nodal_vec(csf.P_snow))
 
     # TODO: Note, SW radiation penetrates the surface. Right now, we just put
     # everything on the surface, but later we will need to account for this.
+    # The direct beam is reflected with the direct albedo and the diffuse part with the
+    # diffuse albedo.
     @. fs.scratch1 =
-        (1 - fs.sic) * (-(1 - α) * fs.SW_d - ϵ * (fs.LW_d - σ * fs.T_sfc^4)) / (ρ_ref * c_p)
+        (1 - fs.sic) * (
+            -(1 - α_direct) * (fs.SW_d - SW_d_diffuse) - (1 - α_diffuse) * SW_d_diffuse -
+            ϵ * (fs.LW_d - σ * fs.T_sfc^4)
+        ) / (ρ_ref * c_p)
     rad_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(rad_cells, eg, fs.scratch1)
     mirror_fold_partners!(rad_cells, grid)

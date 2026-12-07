@@ -23,16 +23,13 @@ value = 0.7
 value = 0
 
 [entr_coeff]
-value = 0.3
+value = 0.2
 
 [min_area_limiter_scale]
 value = 0.001
 
 [min_area_limiter_power]
 value = 1
-
-[turb_entr_param_vec]
-value = [0.001, 1e5]
 
 [entr_detr_limit_inv_tau]
 value = 0
@@ -61,14 +58,23 @@ value = 1
 [mixing_length_Prandtl_maximum]
 value = 100
 
+[sgs_ice_uniform_fraction]
+value = 0.0
+
+[sgs_liquid_uniform_fraction]
+value = 0.0
+
 [condensation_evaporation_timescale]
-value = 100
+value = 10
 
 [sublimation_deposition_timescale]
-value = 300
+value = 140
 
 [rain_autoconversion_timescale]
 value = 1200
+
+[rain_autoconversion_timescale_stratiform_scale]
+value = 2.5
 
 [snow_autoconversion_timescale]
 value = 1360
@@ -76,8 +82,14 @@ value = 1360
 [cloud_liquid_water_specific_humidity_autoconversion_threshold]
 value = 1.25e-4
 
+[cloud_liquid_water_specific_humidity_autoconversion_threshold_stratiform_scale]
+value = 3.0
+
+[rain_autoconversion_velocity_scale]
+value = 0.05
+
 [cloud_ice_specific_humidity_autoconversion_threshold]
-value = 5e-6
+value = 1.0e-5
 
 [cloud_ice_number_max]
 value = 1.0e5
@@ -86,13 +98,13 @@ value = 1.0e5
 value = 3000.0
 
 [cloud_fraction_steepness_scale]
-value = 1.5
+value = 1.85
 
-[cloud_fraction_eps_rel]
-value = 0.05
+[cloud_liquid_snow_collision_efficiency]
+value = 0.5
 
-[sgs_ice_uniform_fraction]
-value = 1.0
+[cloud_ice_snow_collision_efficiency]
+value = 0.3
 
-[sgs_liquid_uniform_fraction]
-value = 0.0
+[snow_apparent_density]
+value = 200.0

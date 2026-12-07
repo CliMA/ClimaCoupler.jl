@@ -29,7 +29,7 @@ Checkpointer.get_model_prog_state(sim::DummySimulation) = sim.state
 end
 
 @testset "checkpoint_model_state, restart_model_state!" begin
-    comms_ctx = ClimaComms.context(ClimaComms.CPUSingleThreaded())
+    comms_ctx = ClimaComms.context(space_checkpointer)
     t = 1
     prev_checkpoint_t = -1
     # old sim run
@@ -153,10 +153,28 @@ end
         comms_ctx,
     )
 
-    # Test restore! does nothing for comms contexts, data types
+    # Test restore! does nothing for comms contexts, graph contexts, data types
     v1 = ClimaComms.context()
     v2 = ClimaComms.context()
     @test isnothing(Checkpointer.restore!(v1, v2, comms_ctx))
+
+    struct TestGraphContext <: ClimaComms.AbstractGraphContext
+        handle::Int
+    end
+    gc1 = TestGraphContext(1)
+    gc2 = TestGraphContext(2)
+    @test isnothing(Checkpointer.restore!(gc1, gc2, comms_ctx))
+
+    # `CacheIterator` skips graph contexts and yields the `Ref` itself
+    r1 = Ref(0)
+    @test only(Checkpointer.CacheIterator((; gc1, r1), Set{Symbol}())) === r1
+
+    # Mutable scalar `Ref`s are set to the saved `Ref` or bare value
+    Checkpointer.restore!(r1, Ref(2), comms_ctx)
+    @test r1[] == 2
+    b1 = Ref(false)
+    Checkpointer.restore!(b1, true, comms_ctx)
+    @test b1[]
 
     v1 = Float64
     v2 = Float32
@@ -179,9 +197,9 @@ end
     end
 
     v1 = TestStructWithIgnore(Ref(1.0), 2, [3.0, 4.0])
-    v2 = TestStructWithIgnore(Ref(1.0), 6, [7.0, 8.0])
+    v2 = TestStructWithIgnore(Ref(5.0), 6, [7.0, 8.0])
     Checkpointer.restore!(v1, v2, comms_ctx; ignore = Set([:b]))
-    @test v1.a[] == v2.a[] # Ref doesn't get restored
+    @test v1.a[] == v2.a[] # Ref gets restored in place
     @test v1.b != v2.b # Int doesn't get restored
     @test v1.c == v2.c
 end
@@ -194,7 +212,7 @@ end
         ignore_this::Any
     end
     cache = A(A([4], [3], [2], [42]), [1], [0], [42])
-    itr = Checkpointer.FieldIterator(cache, ignore = Set([:ignore_this]))
+    itr = Checkpointer.CacheIterator(cache, Set([:ignore_this]))
     @test !isempty(itr)
     cache_vec = collect(itr)
     @test cache_vec == [[0], [1], [2], [3], [4]]
@@ -208,20 +226,18 @@ end
         ghost_buffer::Any
         hyperdiffusion_ghost_buffer::Any
         data_handler::Any
-        graph_context::Any
         dt::Any
     end
 
-    ignore_cache = IgnoreFields([1], [1], [1], [1], [1], [1], [1])
+    ignore_cache = IgnoreFields([1], [1], [1], [1], [1], [1])
     itr = Checkpointer.CacheIterator(
-        cache,
-        ignore = Set([
+        ignore_cache,
+        Set([
             :rc,
             :params,
             :ghost_buffer,
             :hyperdiffusion_ghost_buffer,
             :data_handler,
-            :graph_context,
             :dt,
         ]),
     )
@@ -249,6 +265,7 @@ ClimaComms.device(s::StubCSForFluxAcc) = s.device
     acc_a.F_turb_ρτxz .= FT(4)
     acc_a.F_turb_ρτyz .= FT(5)
     acc_a.n_steps[] = 7
+    acc_a.n_coupler_steps[] = 9
 
     acc_b = FluxCalculator.FluxAccumulator(boundary_space)
     acc_b.F_lh .= FT(10)
@@ -257,6 +274,7 @@ ClimaComms.device(s::StubCSForFluxAcc) = s.device
     acc_b.F_turb_ρτxz .= FT(40)
     acc_b.F_turb_ρτyz .= FT(50)
     acc_b.n_steps[] = 3
+    acc_b.n_coupler_steps[] = 4
 
     original = (; ocean_sim = acc_a, ice_sim = acc_b)
 
@@ -278,7 +296,7 @@ ClimaComms.device(s::StubCSForFluxAcc) = s.device
     Checkpointer.restart_flux_accumulators!(cs, output_file)
 
     # Each restored accumulator must match the original field-by-field and
-    # carry the same `n_steps` count.
+    # carry the same step counts.
     for name in keys(original)
         orig = original[name]
         restored = cs.flux_accumulators[name]
@@ -288,6 +306,7 @@ ClimaComms.device(s::StubCSForFluxAcc) = s.device
         @test parent(restored.F_turb_ρτxz) == parent(orig.F_turb_ρτxz)
         @test parent(restored.F_turb_ρτyz) == parent(orig.F_turb_ρτyz)
         @test restored.n_steps[] == orig.n_steps[]
+        @test restored.n_coupler_steps[] == orig.n_coupler_steps[]
     end
 
     # Missing accumulators in the file should raise an error.
@@ -344,4 +363,18 @@ end
     for name in field_names
         @test parent(restored.coupler_fields[name]) == parent(acc.coupler_fields[name])
     end
+end
+
+@testset "t_start_from_checkpoint returns the latest time" begin
+    # The newer checkpoint sorts first as a string
+    mktempdir() do dir
+        for t in (864000, 1728000)
+            for sim in ("ClimaAtmosSimulation", "ClimaLandSimulation")
+                touch(joinpath(dir, "checkpoint_$(sim)_$(t).hdf5"))
+            end
+            sleep(1) # file timestamps can be as coarse as a second
+        end
+        @test Checkpointer.t_start_from_checkpoint(dir) == 1728000
+    end
+    @test isnothing(Checkpointer.t_start_from_checkpoint(mktempdir()))
 end

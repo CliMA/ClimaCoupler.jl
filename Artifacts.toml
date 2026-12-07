@@ -1,9 +1,10 @@
 [precipitation_obs]
-git-tree-sha1 = "5f0075f042bc83b580d2c4f725f851d8e0b9c20a"
+git-tree-sha1 = "03e12313b8ebbf9647c12e3d31c346131c334983"
 
     [[precipitation_obs.download]]
-    sha256 = "1aea361ee1c2636bd5c4cc343202dab814d246a7e0356a9caac9fd9c7cf3821c"
-    url = "https://caltech.box.com/shared/static/j63uak557kw7tlzb3dgwifoaeczekzm4.gz"
+    sha256 = "5226c3ed2b5b93cd5cc5ad2f655caca9a062ed6c0c50701394a8b63692d43e31"
+    size = 411581818
+    url = "https://caltech.box.com/shared/static/6x4f9f2sauccgxib0jprog0b82ohkgg0.gz"
 
 [radiation_obs]
 git-tree-sha1 = "945e31f8028a581f7e8435cb691462124484567a"
@@ -14,6 +15,13 @@ git-tree-sha1 = "6cddb07eeee2dd46dc5a19e9b2f706302ddba2c9"
     [[era5_monthly_averages_surface_single_level_1979_2024.download]]
     sha256 = "46b422722d98c89c6bc0b8641bff259db1caee253f45389ddf9eb9c2d31ed605"
     url = "https://caltech.box.com/shared/static/jbgtyt6oq9lxvk8il5zzck6k581q7f3k.gz"
+
+[era5_monthly_averages_atmos_single_level_1979_2024]
+git-tree-sha1 = "a3169bc6de42f7e3f4ca685654ae240dfbf560e3"
+
+    [[era5_monthly_averages_atmos_single_level_1979_2024.download]]
+    sha256 = "abf70d77ba59f5f8b5b48600ed6a8be9b819ec18fac086c0abc9c886211320c8"
+    url = "https://caltech.box.com/shared/static/8mo7azrz0gukdtmo2oi0dtvdt1v3t3tv.gz"
 
 [era5_monthly_averages_pressure_levels_1979_2024]
 git-tree-sha1 = "dd7ee9500805f590f8fc4c00bfc373eeb7a01587"
@@ -97,10 +105,10 @@ git-tree-sha1 = "c8cc433a24246fec509978a0c6a8c874b946a73d"
     url = "https://caltech.box.com/shared/static/5fe65xshpkpez1w2trp6eq59mwccezqm.gz"
 
 [orca_one_grid]
-git-tree-sha1 = "181dcdee73128a5cd15dc5a0e5216048a093bb45"
+git-tree-sha1 = "c6489a5249e1457493590f1735e83a5a4454becd"
 
     [[orca_one_grid.download]]
-    sha256 = "0f83181e70719df5deb642fa26d006f4301c6a70606b24388c6b89404fbffa5c"
+    sha256 = "9041850fb9cbd04fa44e68f36f3fbb5e08f721670de8cbcba5b2ac0b3ec66c17"
     url = "https://caltech.box.com/shared/static/rq8iq35nf80xc9rrumdnxvzsm0zr7rff.gz"
 
 [tripolar_one_degree_bathymetry]

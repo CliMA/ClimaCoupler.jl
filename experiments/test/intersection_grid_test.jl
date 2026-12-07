@@ -52,7 +52,7 @@ tripolar_grid_on(arch) = OC.TripolarGrid(
     southernmost_latitude = -80,
     north_poles_latitude = 55,
     first_pole_longitude = 70,
-    fold_topology = OC.RightCenterFolded,
+    fold_topology = OC.CenterFolded,
     z = (-100.0, 0.0),
     halo = (4, 4, 4),
 )
@@ -128,17 +128,17 @@ end
         end
 
         # Per-element polygon areas match the element areas (the integral of
-        # the nodal quadrature weights Jw over each element) wherever the
+        # the nodal quadrature weights WJ over each element) wherever the
         # element lies fully inside the ocean grid (north of 80°S).
         CRExt = Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
-        Jw = to_cpu(CRExt.se_node_weights(boundary_space))
+        WJ = to_cpu(CRExt.se_node_weights(boundary_space))
         coords = CC.Fields.coordinate_field(boundary_space)
         node_lat = to_cpu(CRExt.flat_nodal_data(CC.Fields.field_values(coords.lat)))
-        elem_area_from_Jw = zeros(FT, n_elem)
+        elem_area_from_WJ = zeros(FT, n_elem)
         elem_min_lat = fill(FT(90), n_elem)
         for n in 1:(eg.n_nodes)
             e = (n - 1) ÷ Nq^2 + 1
-            elem_area_from_Jw[e] += Jw[n]
+            elem_area_from_WJ[e] += WJ[n]
             elem_min_lat[e] = min(elem_min_lat[e], node_lat[n])
         end
         elem_area_from_polys = zeros(FT, n_elem)
@@ -147,10 +147,10 @@ end
         end
         for e in 1:n_elem
             if elem_min_lat[e] > -75
-                @test elem_area_from_polys[e] ≈ elem_area_from_Jw[e] rtol = 1e-4
+                @test elem_area_from_polys[e] ≈ elem_area_from_WJ[e] rtol = 1e-4
             end
             # No element is over-covered by polygons.
-            @test elem_area_from_polys[e] <= elem_area_from_Jw[e] * (1 + 1e-4)
+            @test elem_area_from_polys[e] <= elem_area_from_WJ[e] * (1 + 1e-4)
         end
 
         # Per-cell wet areas are consistent with the polygon areas.
@@ -181,26 +181,30 @@ end
         end
         @test all(s -> isapprox(s, 1, atol = 1e-12), row_sums)
 
-        # On a fully wet grid every polygon is retained, so the wet and
-        # geometric coverages coincide identically and their ratio — the wet
-        # fraction — is exactly 1 wherever the ocean grid reaches. The raw
-        # coverages themselves carry quadrature and quad-approximation error
-        # (up to ~15% at fold/pole nodes on this deliberately coarse
-        # fixture), which is exactly why the ratio is the meaningful
-        # quantity.
-        @test eg.node_cov == eg.node_cov_total
+        # The scatter weights are the non-negative control-volume weights.
+        @test all(>=(0), eg.sweight)
+
+        # On a fully wet grid every polygon is retained. The control volumes are
+        # sized so the weights sum to exactly 1 over the polygons tiling a node's
+        # control volume, so the coverage is 1 at every node of an element the
+        # ocean grid fully covers (north of its 80°S boundary).
         CRExt = Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
         coords = CC.Fields.coordinate_field(boundary_space)
         node_lat = to_cpu(CRExt.flat_nodal_data(CC.Fields.field_values(coords.lat)))
+        elem_min_lat =
+            [minimum(node_lat[((e - 1) * Nq ^ 2 + 1):(e * Nq ^ 2)]) for e in 1:n_elem]
         for n in 1:(eg.n_nodes)
-            if node_lat[n] > -75
-                # Interior nodes: geometric coverage is ≈ 1 to within the
-                # coarse-fixture quad-approximation error.
-                @test eg.node_cov_total[n] ≈ 1 rtol = 0.6
+            if elem_min_lat[(n - 1) ÷ Nq ^ 2 + 1] > -75
+                @test eg.node_cov[n] ≈ 1 atol = 1e-8
             end
+            @test -1e-12 <= eg.node_cov[n] <= 1 + 1e-8
         end
         # Nodes south of the ocean grid boundary are only partially covered.
-        @test any(n -> node_lat[n] < -80 && eg.node_cov_total[n] < 0.9, 1:(eg.n_nodes))
+        @test any(n -> node_lat[n] < -80 && eg.node_cov[n] < 0.9, 1:(eg.n_nodes))
+
+        # Scatter column sums (the control-volume polygon areas) match the
+        # geometric areas closely.
+        @test eg.b_area ≈ eg.area rtol = 0.05
 
         # node_cov is consistent with the scatter weights.
         cov_from_sweight = zeros(FT, eg.n_nodes)
@@ -230,18 +234,15 @@ end
             end
         end
 
-        # The wet fraction is the ratio of wet to geometric coverage:
-        # exactly 1 at nodes all of whose polygons are wet, exactly 0 at
-        # interior dry nodes, intermediate (with Gibbs overshoot, clamped by
-        # consumers) at the coastline.
-        wet_frac =
-            [t > 0 ? w / t : zero(w) for (w, t) in zip(eg_c.node_cov, eg_c.node_cov_total)]
-        @test count(==(1), wet_frac) > 0.2 * length(wet_frac)
+        # The wet fraction is the wet control-volume coverage: 1 at nodes whose
+        # control volume lies entirely over wet cells, exactly 0 where it lies
+        # entirely over dry cells, intermediate at the coastline. The weights
+        # are non-negative, so it never leaves [0, 1].
+        wet_frac = eg_c.node_cov
+        @test count(f -> isapprox(f, 1; atol = 1e-8), wet_frac) > 0.2 * length(wet_frac)
         @test count(==(0), wet_frac) > 0.2 * length(wet_frac)
         @test any(f -> 0.05 < f < 0.95, wet_frac)
-        @test all(f -> -1 <= f <= 2, wet_frac)
-        clamped = clamp.(wet_frac, 0, 1)
-        @test any(f -> 0.05 < f < 0.95, clamped)
+        @test all(f -> 0 <= f <= 1 + 1e-8, wet_frac)
     end
 end
 
@@ -250,7 +251,7 @@ import Random
 @testset "Gather/scatter operations" begin
     eg = CMIPExt.build_exchange_grid(boundary_space, coastal_grid)
     CRExt = Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
-    Jw = to_cpu(CRExt.se_node_weights(boundary_space))
+    WJ = to_cpu(CRExt.se_node_weights(boundary_space))
     rng = Random.Xoshiro(42)
 
     poly_scratch = zeros(FT, eg.n_poly)
@@ -268,23 +269,18 @@ import Random
 
         # Normalized scatter of a constant is exactly the constant on
         # covered nodes and 0 elsewhere.
-        CMIPExt.scatter_polys_to_nodes_normalized!(
-            nodal_scratch,
-            eg,
-            ones(FT, eg.n_poly),
-            FT(1e-3),
-        )
+        CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, ones(FT, eg.n_poly))
         for n in 1:(eg.n_nodes)
-            if eg.node_cov[n] > 1e-3
+            if eg.node_cov[n] > 0
                 @test nodal_scratch[n] ≈ 1 rtol = 1e-12
             else
                 @test nodal_scratch[n] == 0
             end
         end
 
-        # Cell scatter of a constant is exact on wet cells, 0 on dry/shadow
-        # cells; the fold mirror then fills shadow partners.
-        CMIPExt.scatter_polys_to_cells!(cell_scratch, eg, ones(FT, eg.n_poly))
+        # Area-weighted cell mean of a constant is exact on wet cells, 0 on
+        # dry/shadow cells; the fold mirror then fills shadow partners.
+        CMIPExt.scatter_polys_to_cells_normalized!(cell_scratch, eg, ones(FT, eg.n_poly))
         for c in 1:(eg.n_oc)
             if eg.oc_wet_area[c] > 0
                 @test cell_scratch[c] ≈ 1 rtol = 1e-12
@@ -313,17 +309,40 @@ import Random
     @testset "conservation" begin
         F = rand(rng, FT, eg.n_poly)
 
-        # FV side: the scatter preserves the area integral exactly.
+        # FV side: integrated with the FV grid's own cell areas, the scatter
+        # gives the SE-side integral exactly.
         CMIPExt.scatter_polys_to_cells!(cell_scratch, eg, F)
-        @test sum(eg.area .* F) ≈ sum(eg.oc_wet_area .* cell_scratch) rtol = 1e-12
+        grid_cpu = OC.on_architecture(OC.CPU(), coastal_grid.underlying_grid)
+        Az = [
+            OC.Operators.Azᶜᶜᶜ(mod1(c, Nx), (c - 1) ÷ Nx + 1, Nz, grid_cpu) for
+            c in 1:(eg.n_oc)
+        ]
+        @test sum(Az .* cell_scratch) ≈ sum(eg.b_area .* F) rtol = 1e-12
 
-        # SE side: the L2 scatter preserves the quadrature-area integral
-        # exactly (before DSS).
+        # SE side: the scatter preserves the integral over the control-volume
+        # areas exactly (before DSS).
         CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, F)
-        @test sum(Jw .* nodal_scratch) ≈ sum(eg.b_area .* F) rtol = 1e-12
+        @test sum(WJ .* nodal_scratch) ≈ sum(eg.b_area .* F) rtol = 1e-12
 
-        # And the quadrature areas agree with the geometric areas.
+        # And the control-volume areas agree with the geometric areas.
         @test sum(eg.b_area) ≈ sum(eg.area) rtol = 1e-3
+    end
+
+    @testset "bounded normalized scatter" begin
+        # A masked, normalized transfer must stay within the range of its
+        # inputs; a constant-field test cannot detect a violation. Values in
+        # [-1, 1], unweighted and with a random (sea-ice-like) weight.
+        F = 2 .* rand(rng, FT, eg.n_poly) .- 1
+        CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, F)
+        @test all(v -> -1 - 1e-12 <= v <= 1 + 1e-12, nodal_scratch)
+        w = rand(rng, FT, eg.n_poly)
+        num, den = zeros(FT, eg.n_nodes), zeros(FT, eg.n_nodes)
+        CMIPExt.scatter_polys_to_nodes!(num, eg, w .* F)
+        CMIPExt.scatter_polys_to_nodes!(den, eg, w)
+        @test all(
+            n -> den[n] == 0 || -1 - 1e-12 <= num[n] / den[n] <= 1 + 1e-12,
+            1:(eg.n_nodes),
+        )
     end
 
     @testset "no O(n) allocations (CPU)" begin
@@ -336,7 +355,7 @@ import Random
         CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, nodal)
         CMIPExt.gather_cells_to_polys!(poly_scratch, eg, cell_scratch)
         CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, polyv)
-        CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, polyv, FT(1e-3))
+        CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, polyv)
         CMIPExt.scatter_polys_to_cells!(cell_scratch, eg, polyv)
         CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid)
         @test @allocated(CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, nodal)) <
@@ -346,7 +365,7 @@ import Random
         @test @allocated(CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, polyv)) <
               alloc_budget
         @test @allocated(
-            CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, polyv, FT(1e-3))
+            CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, polyv)
         ) < alloc_budget
         @test @allocated(CMIPExt.scatter_polys_to_cells!(cell_scratch, eg, polyv)) <
               alloc_budget
@@ -380,13 +399,12 @@ import Random
                 CMIPExt.scatter_polys_to_nodes!(to_d(nodal_scratch), eg_d, to_d(polyv)),
             ) ≈ nodal_scratch rtol = rt
 
-            CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, polyv, FT(1e-3))
+            CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, polyv)
             @test Array(
                 CMIPExt.scatter_polys_to_nodes_normalized!(
                     to_d(nodal_scratch),
                     eg_d,
                     to_d(polyv),
-                    FT(1e-3),
                 ),
             ) ≈ nodal_scratch rtol = rt
 
@@ -561,12 +579,6 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
                 weight_cov_scratch,
                 temp_uv_vec,
                 uv_basis,
-                # FLUX CLAMP HACK
-                limiter_scratch = (;
-                    lo = CC.Fields.zeros(boundary_space),
-                    hi = CC.Fields.zeros(boundary_space),
-                    cnt = CC.Fields.zeros(boundary_space),
-                ),
                 exchange_grid = eg_d,
             )
 
@@ -574,14 +586,18 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
             fs_d.scratch2 .= 1 .- fs_d.sic
             CMIPExt.scatter_poly_fluxes_to_boundary!(remapping, eg_d, fs_d, fs_d.scratch2)
 
-            # Scalar fluxes: uniform per-polygon values must be reproduced on
-            # well-covered nodes and zeroed on uncovered ones.
-            sh = to_cpu(CRExt.se_field_to_vec(flux_scratch.F_sh))
+            # The flux-weight coverage is the DSS'd wet coverage (weight ≡ 1).
             covd = to_cpu(CRExt.se_field_to_vec(node_cov_dss))
+            @test to_cpu(CRExt.se_field_to_vec(weight_cov_scratch)) ≈ covd rtol = 1e-12
+
+            # Scalar fluxes: the normalized scatter is a convex combination,
+            # so uniform per-polygon values are reproduced at every node with
+            # any coverage and zeroed at uncovered ones.
+            sh = to_cpu(CRExt.se_field_to_vec(flux_scratch.F_sh))
             for n in 1:(eg.n_nodes)
-                if covd[n] > 0.5
+                if covd[n] > 0
                     @test sh[n] ≈ reference.F_sh rtol = 1e-10
-                elseif covd[n] <= 1e-3
+                else
                     @test sh[n] == 0
                 end
             end
@@ -596,7 +612,7 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
             τu = to_cpu(CRExt.se_field_to_vec(temp_uv_vec.components.data.:1))
             τv = to_cpu(CRExt.se_field_to_vec(temp_uv_vec.components.data.:2))
             for n in 1:(eg.n_nodes)
-                if covd[n] > 0.5
+                if covd[n] > 0
                     @test τu[n] ≈ reference.F_turb_ρτxz rtol = 1e-8
                     @test abs(τv[n]) < abs(reference.F_turb_ρτxz) * 1e-6
                 end
@@ -694,12 +710,6 @@ end
             weight_cov_scratch,
             temp_uv_vec,
             uv_basis,
-            # FLUX CLAMP HACK
-            limiter_scratch = (;
-                lo = CC.Fields.zeros(boundary_space),
-                hi = CC.Fields.zeros(boundary_space),
-                cnt = CC.Fields.zeros(boundary_space),
-            ),
             exchange_grid = eg_d,
         )
         CMIPExt.scatter_poly_fluxes_to_boundary!(remapping, eg_d, fs_d, fs_d.sic)
@@ -711,13 +721,77 @@ end
         cov = to_cpu(CRExt.se_field_to_vec(weight_cov_scratch))
         F_ice = fs.F_sh[icy[1]]
         for n in 1:(eg.n_nodes)
-            if cov[n] > 0.1
+            if cov[n] > 0
                 @test sh[n] ≈ F_ice rtol = 1e-8
-            elseif cov[n] <= 1e-3
+            else
                 @test sh[n] == 0
             end
         end
     end
+end
+
+@testset "Area fraction × flux conserves the polygon integral" begin
+    # The coupler hands the atmosphere `area_fraction × flux`. With the area
+    # fraction equal to the coverage of the flux weight, that product integrates
+    # exactly to the polygon flux integral over the control-volume areas, and
+    # every nodal flux stays within the range of the polygon fluxes.
+    eg = CMIPExt.build_exchange_grid(boundary_space, coastal_grid)
+    eg_d = on_exchange_device(eg)
+    CRExt = Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
+    WJ = to_cpu(CRExt.se_node_weights(boundary_space))
+    rng = Random.Xoshiro(11)
+
+    fs = CMIPExt.ExchangeFluxState{FT}(OC.CPU(), eg.n_poly)
+    for f in (fs.F_sh, fs.F_lh, fs.F_moisture, fs.F_τu, fs.F_τv)
+        f .= 100 .+ 50 .* (2 .* rand(rng, FT, eg.n_poly) .- 1)
+    end
+    # Ice-free, partly and fully ice-covered polygons.
+    fs.sic .= clamp.(2 .* rand(rng, FT, eg.n_poly) .- 0.5, 0, 1)
+    fs_d = on_exchange_device(fs)
+
+    flux_scratch = (;
+        F_turb_ρτxz = CC.Fields.zeros(boundary_space),
+        F_turb_ρτyz = CC.Fields.zeros(boundary_space),
+        F_sh = CC.Fields.zeros(boundary_space),
+        F_lh = CC.Fields.zeros(boundary_space),
+        F_turb_moisture = CC.Fields.zeros(boundary_space),
+    )
+    remapping = (;
+        flux_scratch,
+        flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh),
+        weight_cov_scratch = CC.Fields.zeros(boundary_space),
+        temp_uv_vec = CC.Fields.Field(CC.Geometry.UVVector{FT}, boundary_space),
+        uv_basis,
+        exchange_grid = eg_d,
+    )
+    coverage = CC.Fields.zeros(boundary_space)
+
+    for weight in (1 .- fs.sic, copy(fs.sic)) # open water, sea ice
+        weight_d = on_exchange_device(weight)
+        CMIPExt.scatter_poly_fluxes_to_boundary!(remapping, eg_d, fs_d, weight_d)
+        α = to_cpu(CRExt.se_field_to_vec(remapping.weight_cov_scratch))
+        @test all(a -> 0 <= a <= 1 + 1e-8, α)
+
+        for (name, F_poly) in
+            ((:F_sh, fs.F_sh), (:F_lh, fs.F_lh), (:F_turb_moisture, fs.F_moisture))
+            F = to_cpu(CRExt.se_field_to_vec(getproperty(flux_scratch, name)))
+            @test sum(WJ .* α .* F) ≈ sum(eg.b_area .* weight .* F_poly) rtol = 1e-10
+            @test sum(WJ .* α .* F) ≈ sum(eg.area .* weight .* F_poly) rtol = 1e-3
+            @test all(v -> v == 0 || 50 - 1e-8 <= v <= 150 + 1e-8, F)
+            @test all(n -> α[n] == 0 || F[n] != 0, eachindex(F))
+        end
+    end
+
+    # The open-ocean fraction the coupler builds, wet − ice, is the coverage of
+    # `1 - sic`: the denominator of the open-ocean flux scatter.
+    wet =
+        to_cpu(CRExt.se_field_to_vec(CMIPExt.wet_ocean_fraction_field(boundary_space, eg)))
+    buffer = remapping.flux_dss_buffer
+    function coverage_of(weight)
+        CMIPExt.flux_weight_coverage!(coverage, eg_d, on_exchange_device(weight), buffer)
+        return copy(to_cpu(CRExt.se_field_to_vec(coverage)))
+    end
+    @test wet .- coverage_of(copy(fs.sic)) ≈ coverage_of(1 .- fs.sic) atol = 1e-12
 end
 
 @testset "Full ocean flux driver allocations (CPU)" begin
@@ -760,12 +834,6 @@ end
         weight_cov_scratch = CC.Fields.zeros(boundary_space),
         temp_uv_vec = CC.Fields.Field(CC.Geometry.UVVector{FT}, boundary_space),
         uv_basis,
-        # FLUX CLAMP HACK
-        limiter_scratch = (;
-            lo = CC.Fields.zeros(boundary_space),
-            hi = CC.Fields.zeros(boundary_space),
-            cnt = CC.Fields.zeros(boundary_space),
-        ),
         exchange_grid = eg,
     )
     fs = CMIPExt.ExchangeFluxState{FT}(exchange_arch(), eg.n_poly)
@@ -806,6 +874,20 @@ struct FakeOceanModel{G, T}
     tracers::T
 end
 Base.eltype(::FakeOceanModel) = FT
+
+# Σ_{k ∈ c} b_area_k / Az_c with the grid's own cell area: the factor the cell
+# scatter applies to a uniform flux.
+function cell_area_ratio(eg, grid)
+    grid_cpu = OC.on_architecture(OC.CPU(), grid.underlying_grid)
+    ratio = zeros(FT, eg.n_oc)
+    for k in 1:(eg.n_poly)
+        ratio[eg.oc_of_poly[k]] += eg.b_area[k]
+    end
+    for c in 1:(eg.n_oc)
+        ratio[c] /= OC.Operators.Azᶜᶜᶜ(mod1(c, Nx), (c - 1) ÷ Nx + 1, Nz, grid_cpu)
+    end
+    return ratio
+end
 
 @testset "Exchange-grid radiation and precipitation" begin
     # Make sure both the boundary space and the ocean grid are on the same device
@@ -852,38 +934,39 @@ Base.eltype(::FakeOceanModel) = FT
         nothing,
     )
 
-    # Uniform forcing: the node gather preserves constants exactly and the cell
-    # scatter conserves the area integral, so every wet cell must reproduce the
-    # single-column answer to roundoff.
+    # Uniform forcing: the node gather preserves constants exactly, so each wet
+    # cell receives the single-column answer times its `cell_area_ratio`.
     uniform(v) = (f = CC.Fields.zeros(boundary_space); f .= FT(v); f)
-    SW_d, LW_d, P_liq, P_snow = FT(300), FT(350), FT(-1e-5), FT(-2e-6)
-    csf = (;
-        SW_d = uniform(SW_d),
-        LW_d = uniform(LW_d),
-        P_liq = uniform(P_liq),
-        P_snow = uniform(P_snow),
-    )
+    SW_d, SW_d_diffuse, LW_d = FT(300), FT(120), FT(350)
+    P_liq, P_snow = FT(-1e-5), FT(-2e-6)
+    forcing = (; SW_d, SW_d_diffuse, LW_d, P_liq, P_snow)
+    # Only the fields the ocean averages over its timestep
+    names = FieldExchanger.accumulated_coupler_fields(sim)
+    csf = NamedTuple{names}(map(name -> uniform(forcing[name]), names))
     FieldExchanger.update_sim!(sim, csf)
 
     (; reference_density, heat_capacity, σ, C_to_K) = ocean_properties
-    α = FT(0.011) # `Val(:surface_direct_albedo)`
+    α_direct = FT(0.06) # `Val(:surface_direct_albedo)`
+    α_diffuse = FT(0.06) # `Val(:surface_diffuse_albedo)`
     ϵ = FT(0.97)  # `Val(:emissivity)`
+    SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
     expected_T =
-        (-(1 - α) * SW_d - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4)) /
+        (-SW_absorbed - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4)) /
         (reference_density * heat_capacity)
     expected_S = -S_sfc * (P_liq + P_snow) / reference_density
 
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
     flux_T = cell_values(CMIPExt.surface_flux(model.tracers.T))
     flux_S = cell_values(CMIPExt.surface_flux(model.tracers.S))
+    r = cell_area_ratio(eg_cpu, grid)
     n_wet = 0
     # Skip the fold row, whose shadow cells are filled by mirroring rather than
     # by the scatter.
     for c in 1:((Ny - 1) * Nx)
         if eg_cpu.oc_wet_area[c] > 0
             n_wet += 1
-            @test flux_T[c] ≈ expected_T rtol = 1e-12
-            @test flux_S[c] ≈ expected_S rtol = 1e-12
+            @test flux_T[c] ≈ expected_T * r[c] rtol = 1e-12
+            @test flux_S[c] ≈ expected_S * r[c] rtol = 1e-12
         else
             # Dry cells receive nothing: the property this path exists for.
             @test flux_T[c] == 0
@@ -891,4 +974,66 @@ Base.eltype(::FakeOceanModel) = FT
         end
     end
     @test n_wet > 0
+end
+
+# Stand-in for a ClimaSeaIce model in the `update_sim!` exchange-grid path
+struct FakeIceModel{G, C, H, S}
+    grid::G
+    ice_concentration::C
+    external_heat_fluxes::H
+    snowfall::S
+end
+Base.eltype(::FakeIceModel) = FT
+
+@testset "Exchange-grid radiation and snowfall on sea ice" begin
+    ice_arch = exchange_arch()
+    grid = coastal_grid_on(ice_arch)
+    eg_cpu = CMIPExt.build_exchange_grid(boundary_space, grid)
+    eg = on_exchange_device(eg_cpu)
+
+    surface_field() = OC.Field{OC.Center, OC.Center, Nothing}(grid)
+    ice_concentration, top, snowfall = surface_field(), surface_field(), surface_field()
+    OC.set!(ice_concentration, (λ, φ) -> φ < 0 ? FT(0.8) : FT(0))
+    model = FakeIceModel(grid, ice_concentration, (; top), snowfall)
+    remapping = (;
+        use_exchange_grid = true,
+        exchange_grid = eg,
+        ice_flux_state = CMIPExt.IceExchangeState{FT}(ice_arch, eg_cpu.n_poly),
+        scratch_field_oc1 = surface_field(),
+    )
+    sim = CMIPExt.ClimaSeaIceSimulation(
+        (; model),
+        nothing,
+        remapping,
+        nothing,
+        nothing,
+        nothing,
+        nothing,
+    )
+
+    uniform(v) = (f = CC.Fields.zeros(boundary_space); f .= FT(v); f)
+    SW_d, LW_d, P_snow = FT(300), FT(250), FT(-2e-6) # P_snow is downward
+    csf = (; SW_d = uniform(SW_d), LW_d = uniform(LW_d), P_snow = uniform(P_snow))
+    FieldExchanger.update_sim!(sim, csf)
+
+    # Wet cells with ice receive the absorbed radiation as a cell mean and the
+    # downward snow flux as positive snowfall, each times the cell's
+    # `cell_area_ratio`; all other cells receive neither.
+    α = FT(0.7) # `Val(:surface_direct_albedo)`
+    ϵ = FT(1)   # `Val(:emissivity)`
+    cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
+    ℵ, heat, snow = cell_values(ice_concentration), cell_values(top), cell_values(snowfall)
+    r = cell_area_ratio(eg_cpu, grid)
+    n_icy = 0
+    for c in 1:((Ny - 1) * Nx) # Skip the fold row
+        if eg_cpu.oc_wet_area[c] > 0 && ℵ[c] > 0
+            n_icy += 1
+            @test heat[c] ≈ ℵ[c] * (-(1 - α) * SW_d - ϵ * LW_d) * r[c] rtol = 1e-12
+            @test snow[c] ≈ -P_snow * r[c] rtol = 1e-12
+        else
+            @test heat[c] == 0
+            @test snow[c] == 0
+        end
+    end
+    @test n_icy > 0
 end

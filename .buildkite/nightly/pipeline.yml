@@ -1,7 +1,7 @@
 agents:
   queue: clima
   slurm_time: 15:00:00
-  modules: climacommon/2025_05_15
+  modules: climacommon/2026_11_06-1.13.3
 
 env:
   JULIA_MAX_NUM_PRECOMPILE_FILES: 100
@@ -9,18 +9,22 @@ env:
   SLURM_KILL_BAD_EXIT: 1
   CONFIG_PATH: "config/nightly_configs"
   BENCHMARK_CONFIG_PATH: "config/benchmark_configs"
+  LONGRUN_CONFIG_PATH: "config/longrun_configs"
   # By default, packages use the main branch.
   # Use `Package@version` to pin a version.
   # Use `Package#rev` to pin a branch or commit.
+  # Use `url#rev` to use a branch or commit of a fork.
+  # See .buildkite/add_upstream_packages.jl.
   # If you are starting a new build using the web API, you can set the
   # UPSTREAM_PACKAGES environment variable. For example, if you pass
   # `UPSTREAM_PACKAGES="ClimaAtmos SurfaceFluxes@1.1.0", then the main branch
   # of ClimaAtmos and SurfaceFluxes v1.1.0 will be used.
-  # ClimaLand is pinned to its latest release: ClimaLand main (after CliMA/ClimaLand.jl#1882)
-  # no longer defines `Spaces.issubspace` for pairs of spectral-element spaces under
-  # ClimaCore v1, which `Interfacer.remap!` still relies on to exchange atmosphere
-  # surface fields. Unpin once the coupler no longer depends on that method.
   UPSTREAM_PACKAGES: "${UPSTREAM_PACKAGES:-ClimaAtmos ClimaCore ClimaTimeSteppers Thermodynamics ClimaLand SurfaceFluxes RRTMGP CloudMicrophysics}"
+  # Set DOWNSTREAM_CI to run only the flagship AMIP when testing upstream
+  # changes. Any non-empty value skips the other runs and is shown as the skip
+  # reason.
+  # Set NEW_T_END (e.g. "96mins") to set t_end of the coarse AMIPs and CMIP.
+  # Format: <integer>secs|mins|hours|days.
 
 timeout_in_minutes: 900
 
@@ -28,30 +32,25 @@ steps:
   - label: "init :GPU:"
     key: "init_gpu_env"
     command:
+      - |
+        if [ -n "$${NEW_T_END:-}" ]; then
+          echo "--- Set t_end to $$NEW_T_END"
+          bash .buildkite/nightly/set_t_end.sh "$$NEW_T_END" $$CONFIG_PATH/amip_coarse_progedmf_land.yml $$CONFIG_PATH/amip_coarse_progedmf_1m_land.yml $$LONGRUN_CONFIG_PATH/cmip_progedmf_1m.yml
+        fi
       - "echo $$JULIA_DEPOT_PATH"
 
-      - echo "--- Instantiate AMIP env"
-      - "JULIA_PKG_PRECOMPILE_AUTO=0 julia --project=experiments/AMIP/ -e 'using Pkg; Pkg.instantiate(;verbose=true)'"
       # For this pipeline, use the main branches of certain upstream packages
       # see UPSTREAM_PACKAGES environment variable
       - |
-        julia --project=experiments/AMIP/ -e '
-          using Pkg
-          Pkg.add(map(split(ENV["UPSTREAM_PACKAGES"])) do entry
-              if occursin("@", entry)
-                  name, version = String.(split(entry, "@"))
-                  Pkg.PackageSpec(; name, version)
-              elseif occursin("#", entry)
-                  name, rev = String.(split(entry, "#"))
-                  Pkg.PackageSpec(; name, rev)
-              else
-                  Pkg.PackageSpec(; name = entry, rev = "main")
-              end
-          end)'
-      - "julia --project=experiments/AMIP/ -e 'using Pkg; Pkg.resolve()'"
+        for env in AMIP CMIP; do
+          echo "--- Instantiate $$env env"
+          JULIA_PKG_PRECOMPILE_AUTO=0 julia --project=experiments/$$env/ -e 'using Pkg; Pkg.instantiate(;verbose=true)'
+          julia --project=experiments/$$env/ .buildkite/add_upstream_packages.jl
+          julia --project=experiments/$$env/ -e 'using Pkg; Pkg.resolve()'
 
-      - "julia --project=experiments/AMIP/ -e 'using Pkg; Pkg.precompile()'"
-      - "julia --project=experiments/AMIP/ -e 'using Pkg; Pkg.status()'"
+          julia --project=experiments/$$env/ -e 'using Pkg; Pkg.precompile()'
+          julia --project=experiments/$$env/ -e 'using Pkg; Pkg.status()'
+        done
 
     agents:
       slurm_gpus: 1
@@ -67,6 +66,7 @@ steps:
     steps:
       - label: "Coarse current AMIP: progedmf + 0M + integrated land"
         key: "amip_progedmf_land"
+        skip: "${DOWNSTREAM_CI:-}"
         command:
           - echo "--- Run simulation"
           - "julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_coarse_progedmf_land.yml --job_id amip_coarse_progedmf_land"
@@ -82,6 +82,7 @@ steps:
 
       - label: "Coarse current AMIP: progedmf + 1M + integrated land"
         key: "amip_progedmf_1m_land"
+        skip: "${DOWNSTREAM_CI:-}"
         command:
           - echo "--- Run simulation"
           - "julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_coarse_progedmf_1m_land.yml --job_id amip_coarse_progedmf_1m_land"
@@ -106,3 +107,52 @@ steps:
           slurm_cpus_per_task: 4
           slurm_ntasks: 1
           slurm_mem: 16GB
+
+      - label: "nsys AMIP with prognostic EDMF"
+        key: "nsys_amip_progedmf"
+        skip: "${DOWNSTREAM_CI:-}"
+        command:
+          - mkdir -p output/nsys_amip_progedmf/artifacts
+          - >
+            nsys profile --start-later=true --capture-range=cudaProfilerApi --trace=nvtx,mpi,cuda,osrt --kill=none
+            --output=output/nsys_amip_progedmf/artifacts/report_amip_progedmf_land
+            julia --color=yes --project=experiments/AMIP/ experiments/AMIP/profile_simulation.jl
+            --config_file $BENCHMARK_CONFIG_PATH/amip_progedmf_1m_land_he16.yml --job_id nsys_amip_progedmf
+          - >
+            nsys stats
+            --report cuda_gpu_kern_sum
+            --format csv
+            --output output/nsys_amip_progedmf/artifacts/report_amip_progedmf_land
+            output/nsys_amip_progedmf/artifacts/report_amip_progedmf_land.nsys-rep
+        artifact_paths: "output/nsys_amip_progedmf/artifacts/report_amip_progedmf_land*"
+        timeout_in_minutes: 200
+        env:
+          CLIMACOMMS_DEVICE: "CUDA"
+          JULIA_NVTX_CALLBACKS: "gc,alloc,free,inference"
+          CLIMA_NAME_CUDA_KERNELS_FROM_STACK_TRACE: "true"
+          PROFILE_STEPS: 20 # makes the profiler capture RRTMGP callback (runs every 20 steps)
+        agents:
+          slurm_gpus_per_task: 1
+          slurm_cpus_per_task: 4
+          slurm_ntasks: 1
+          slurm_mem: 64GB
+
+  - group: "CMIP"
+    skip: "${DOWNSTREAM_CI:-}"
+
+    steps:
+      # Shares its config with the longrun pipeline; edits there also affect this run
+      - label: "CMIP: progedmf + 1M + integrated land"
+        key: "cmip_progedmf_1m"
+        command:
+          - echo "--- Run simulation"
+          - "julia --threads=3 --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $LONGRUN_CONFIG_PATH/cmip_progedmf_1m.yml --job_id cmip_progedmf_1m"
+        artifact_paths: "output/cmip_progedmf_1m/artifacts/*"
+        timeout_in_minutes: 900
+        env:
+          CLIMACOMMS_DEVICE: "CUDA"
+        agents:
+          slurm_gpus_per_task: 1
+          slurm_cpus_per_task: 4
+          slurm_ntasks: 1
+          slurm_mem: 32GB

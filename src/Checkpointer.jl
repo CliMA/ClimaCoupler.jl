@@ -11,6 +11,7 @@ import ClimaUtilities.Utils: sort_by_creation_time
 import ClimaUtilities.TimeManager: ITime, seconds
 import ClimaUtilities.TimeVaryingInputs: AbstractTimeVaryingInput
 import ..Interfacer
+import ..FieldExchanger
 import Dates
 import StaticArrays
 
@@ -231,6 +232,8 @@ This is a callback function that checkpoints all simulations defined in the
 current coupled simulation.
 """
 function checkpoint_sims(cs::Interfacer.CoupledSimulation)
+    # Checkpointing reads every component's state.
+    FieldExchanger.wait_slow_sims!(cs)
     time = Int(round(float(cs.t[])))
     day = floor(Int, time / (60 * 60 * 24))
     sec = floor(Int, time % (60 * 60 * 24))
@@ -297,8 +300,9 @@ end
     _accumulator_to_cpu_nt(acc)
 
 Move a `FluxCalculator.FluxAccumulator` to CPU for JLD2 serialization.
-Fields are moved to host arrays via `CC.Adapt.adapt`; `n_steps` is unwrapped
-from the `Base.RefValue` so the value, not the reference, is written.
+Fields are moved to host arrays via `CC.Adapt.adapt`; `n_steps` and
+`n_coupler_steps` are unwrapped from their `Base.RefValue`s so the values, not
+the references, are written.
 """
 function _accumulator_to_cpu_nt(acc)
     return (;
@@ -309,6 +313,7 @@ function _accumulator_to_cpu_nt(acc)
         F_turb_ρτyz = CC.Adapt.adapt(Array, acc.F_turb_ρτyz),
         coupler_fields = map(field -> CC.Adapt.adapt(Array, field), acc.coupler_fields),
         n_steps = acc.n_steps[],
+        n_coupler_steps = acc.n_coupler_steps[],
     )
 end
 
@@ -424,7 +429,7 @@ end
 Overwrite the flux accumulator state in `cs` with values read from
 `input_file`. The file is the JLD2 written by `checkpoint_sims` and contains a
 NamedTuple keyed by surface simulation name; each value is a NamedTuple of
-host-arrayed fields plus the integer `n_steps`.
+host-arrayed fields plus the integers `n_steps` and `n_coupler_steps`.
 """
 function restart_flux_accumulators!(cs, input_file)
     ispath(input_file) || error("File $(input_file) not found")
@@ -447,6 +452,8 @@ function restart_flux_accumulators!(cs, input_file)
                     ArrayType(parent(saved.coupler_fields[field_name]))
             end
             live.n_steps[] = saved.n_steps
+            # A checkpoint without `n_coupler_steps` counts both sums in `n_steps`.
+            live.n_coupler_steps[] = get(saved, :n_coupler_steps, saved.n_steps)
         end
     end
     return nothing
@@ -527,6 +534,7 @@ end
             AbstractTimeVaryingInput,
             ClimaComms.AbstractCommsContext,
             ClimaComms.AbstractDevice,
+            ClimaComms.AbstractGraphContext,
             CC.Spaces.AbstractSpace,
             CC.Grids.AbstractGrid,
             UnionAll,
@@ -536,6 +544,7 @@ end
             AbstractTimeVaryingInput,
             ClimaComms.AbstractCommsContext,
             ClimaComms.AbstractDevice,
+            ClimaComms.AbstractGraphContext,
             CC.Spaces.AbstractSpace,
             CC.Grids.AbstractGrid,
             UnionAll,
@@ -554,6 +563,7 @@ function restore!(
         AbstractTimeVaryingInput,
         ClimaComms.AbstractCommsContext,
         ClimaComms.AbstractDevice,
+        ClimaComms.AbstractGraphContext,
         CC.Spaces.AbstractSpace,
         CC.Grids.AbstractGrid,
         UnionAll,
@@ -563,6 +573,7 @@ function restore!(
         AbstractTimeVaryingInput,
         ClimaComms.AbstractCommsContext,
         ClimaComms.AbstractDevice,
+        ClimaComms.AbstractGraphContext,
         CC.Spaces.AbstractSpace,
         CC.Grids.AbstractGrid,
         UnionAll,
@@ -704,6 +715,30 @@ function restore!(v1::StaticArrays.StaticArray, v2::Array, comms_ctx; name, igno
 end
 
 """
+    restore!(
+        v1::Base.RefValue{T},
+        v2::Union{T, Base.RefValue{T}},
+        _comms_ctx;
+        name = "",
+        ignore = Set(),
+    ) where {T <: Number}
+
+Set the mutable scalar `v1[]` to the checkpointed value, such as a counter or
+a flag that the model updates while it runs. `v2` is the saved `Ref`, or the
+bare value in atmosphere cache checkpoints that store the contents of the `Ref`.
+"""
+function restore!(
+    v1::Base.RefValue{T},
+    v2::Union{T, Base.RefValue{T}},
+    _comms_ctx;
+    name = "",
+    ignore = Set(),
+) where {T <: Number}
+    v1[] = v2 isa Base.RefValue ? v2[] : v2
+    return nothing
+end
+
+"""
     CacheIterator{F, G}
 
 An iterator that recursively iterate through the object's field hierarchy.
@@ -785,6 +820,7 @@ function stop(
         AbstractTimeVaryingInput,
         ClimaComms.AbstractCommsContext,
         ClimaComms.AbstractDevice,
+        ClimaComms.AbstractGraphContext,
         CC.Spaces.AbstractSpace,
         CC.Grids.AbstractGrid,
         UnionAll,
@@ -821,6 +857,9 @@ is_leaf(
     },
 ) = true
 
+# Mutable scalars are saved as the `Ref`, which `restore!` sets in place
+is_leaf(::Base.RefValue{<:Number}) = true
+
 # Catch all for everything else
 is_leaf(::Any) = false
 
@@ -852,7 +891,6 @@ function get_cache_ignore(::Interfacer.AbstractAtmosSimulation)
         :ghost_buffer,
         :hyperdiffusion_ghost_buffer,
         :data_handler,
-        :graph_context,
         :dt,
         # RRTMGP 0.22 working buffers allocated with `undef` and rewritten on every
         # radiation solve. Persisting them would save GPU garbage, not meaningful state;

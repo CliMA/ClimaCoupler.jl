@@ -107,6 +107,14 @@ function argparse_settings()
         help = "Component model time step [allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Inf\"]"
         arg_type = String
         default = "400secs"
+        "--step_concurrently"
+        help = "Step the component models concurrently if possible"
+        arg_type = Bool
+        default = false
+        "--overlap_slow_surfaces"
+        help = "Run each ocean/sea ice step across the coupling steps it spans, so the atmosphere sees a lagged ocean (requires `step_concurrently`)"
+        arg_type = Bool
+        default = false
         "--dt_atmos"
         help = "Atmos simulation time step (alternative to `dt`; no default) [allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Inf\"]"
         arg_type = String
@@ -298,7 +306,7 @@ function argparse_settings()
         arg_type = String
         default = "never"
         "--ocean_diagnostic_interval"
-        help = "Time interval between ocean surface diagnostic outputs [\"1days\" (default), allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\"]"
+        help = "Time interval between ocean surface diagnostic outputs [\"1days\" (default); allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\", \"never\" (no ocean diagnostics)]"
         arg_type = String
         default = "1days"
         "--ocean_3d_diagnostic_interval"
@@ -315,7 +323,7 @@ function argparse_settings()
         arg_type = String
         default = "prescribed"
         "--seaice_diagnostic_interval"
-        help = "Time interval between sea-ice diagnostic outputs [\"1days\" (default), allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\"]"
+        help = "Time interval between sea-ice diagnostic outputs [\"1days\" (default); allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\", \"never\" (no sea-ice diagnostics)]"
         arg_type = String
         default = "1days"
         "--seaice_diagnostic_mode"
@@ -542,6 +550,13 @@ function get_coupler_args(config_dict::Dict)
     else
         component_dt_dict = config_dict["component_dt_dict"]
     end
+
+    step_concurrently = config_dict["step_concurrently"]
+    overlap_slow_surfaces = config_dict["overlap_slow_surfaces"]
+    overlap_slow_surfaces &&
+        !step_concurrently &&
+        error("overlap_slow_surfaces requires step_concurrently")
+
     # Save solution to integrator.sol at the beginning and end
     saveat = [t_start, t_end]
 
@@ -672,6 +687,8 @@ function get_coupler_args(config_dict::Dict)
         start_date,
         Δt_cpl,
         component_dt_dict,
+        step_concurrently,
+        overlap_slow_surfaces,
         saveat,
         checkpoint_dt,
         walltime_dt,

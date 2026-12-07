@@ -153,7 +153,7 @@ function ocean_simulation(
     substeps = simple_ocean ? 70 : 150
 
     active_cells_map = !simple_ocean
-    zstar = !simple_ocean
+    zstar = true
 
     z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = zstar)
     grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz, active_cells_map, context)
@@ -198,7 +198,8 @@ dispatch in coupling.
 - `exchange_on_root`: Whether, with several processes, the ocean and the exchange grid live on the root rank only (default: `false`)
 - `FT_ocean`: Float type for the ocean simulation (default: `Float64`)
 - `coupled_param_dict`: Coupled parameter dictionary (default: created from `ClimaParams.create_toml_dict(FT)`)
-- `ocean_diagnostic_interval`: Interval for ocean surface diagnostics (default: `"1days"`)
+- `ocean_diagnostic_interval`: Interval for ocean surface diagnostics (default: `"1days"`);
+  `"never"` attaches no ocean diagnostics
 - `ocean_3d_diagnostic_interval`: Interval for 3D ocean diagnostics (default: `ocean_diagnostic_interval`)
 - `ocean_diagnostic_mode`: Mode for ocean diagnostics (default: `:average`)
 
@@ -327,7 +328,7 @@ function OceananigansSimulation(
         clock,
     )
 
-    isnothing(ocean) || add_ocean_diagnostics!(
+    isnothing(ocean) || ocean_diagnostic_interval == "never" || add_ocean_diagnostics!(
         sim;
         output_dir,
         interval = TimeManager.time_to_period(ocean_diagnostic_interval),
@@ -703,8 +704,12 @@ function FieldExchanger.align_surface_fractions!(
     cs.fields.ice_area_fraction .= ice_fraction
     cs.fields.ocean_area_fraction .= ocean_fraction
 
-    @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
-    @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    # Checking that the area fractions sum to 1 takes two global reductions,
+    # so the check runs at initialization.
+    if iszero(cs.step[])
+        @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+        @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    end
     return true
 end
 
@@ -731,6 +736,8 @@ NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::ITime)
     end
     return nothing
 end
+
+Interfacer.is_overlapped(::OceananigansSimulation) = true
 
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:area_fraction}) = sim.area_fraction
 

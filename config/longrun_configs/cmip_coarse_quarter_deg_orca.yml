@@ -32,12 +32,10 @@ dt_seaice: "360secs" # 6 minutes
 dt_cloud_fraction: "1hours"
 dt_rad: "1hours"
 #checkpoint_dt: "30days"
-#coupler_diagnostics_reduction: "average"
-#land_diagnostics_reduction: "average"
-#ocean_diagnostic_interval: "1months"
-#ocean_diagnostic_mode: "average"
-#seaice_diagnostic_interval: "1months"
-#seaice_diagnostic_mode: "average"
+use_coupler_diagnostics: false
+use_land_diagnostics: false
+ocean_diagnostic_interval: "never"
+seaice_diagnostic_interval: "never"
 #atmos_progress_interval: "7days"
 #land_progress_interval: "7days"
 #ocean_progress_interval: "7days"

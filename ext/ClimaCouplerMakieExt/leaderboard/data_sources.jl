@@ -4,16 +4,18 @@ import ClimaUtilities.ClimaArtifacts: @clima_artifact
 """
     get_compare_vars_biases_groups()
 
-Return an array of arrays of short names.
+Return an array of pairs of a group name and an array of short names.
 
-This determines which variables are grouped on the bias plots.
+This determines which variables are grouped on the bias plots, which are named after their
+group.
 """
 function get_compare_vars_biases_groups()
     compare_vars_biases_groups = [
-        ["pr", "rsdt", "rsut", "rlut"],
-        ["rsds", "rsus", "rlds", "rlus"],
-        ["rsutcs", "rlutcs", "rsdscs", "rsuscs", "rldscs"],
-        ["hfss", "hfls"],
+        "water" => ["pr", "prw", "clt"],
+        "toa" => ["rsdt", "rsut", "rlut"],
+        "surface_radiation" => ["rsds", "rsus", "rlds", "rlus"],
+        "clear_sky" => ["rsutcs", "rlutcs", "rsdscs", "rsuscs", "rldscs"],
+        "surface" => ["ts", "hfss", "hfls"],
     ]
     return compare_vars_biases_groups
 end
@@ -46,6 +48,9 @@ function get_compare_vars_biases_plot_extrema()
         "rldscs" => (-20.0, 20.0),
         "hfss" => (-50.0, 50.0),
         "hfls" => (-50.0, 50.0),
+        "ts" => (-5.0, 5.0),
+        "prw" => (-10.0, 10.0),
+        "clt" => (-50.0, 50.0),
     )
     return compare_vars_biases_plot_extrema
 end
@@ -135,10 +140,20 @@ function get_sim_var_in_pfull_dict(diagnostics_folder_path)
                         conversion_function = x -> 0.01 * x,
                     )
 
-                    (ClimaAnalysis.units(sim_var) == "") &&
-                        (sim_var = ClimaAnalysis.set_units(sim_var, "unitless"))
-                    (ClimaAnalysis.units(sim_var) == "kg kg^-1") &&
-                        (sim_var = ClimaAnalysis.set_units(sim_var, "unitless"))
+                    (ClimaAnalysis.units(sim_var) == "") && (
+                        sim_var = ClimaAnalysis.convert_units(
+                            sim_var,
+                            "%";
+                            conversion_function = x -> 100 * x,
+                        )
+                    )
+                    (ClimaAnalysis.units(sim_var) == "kg kg^-1") && (
+                        sim_var = ClimaAnalysis.convert_units(
+                            sim_var,
+                            "g kg^-1";
+                            conversion_function = x -> 1000 * x,
+                        )
+                    )
 
                     return sim_var
                 end
@@ -175,14 +190,16 @@ function get_obs_var_in_pfull_dict()
     for (short_name, era5_short_name) in short_names_pairs
         obs_var_dict[short_name] =
             (start_date) -> begin
-                obs_var = ClimaAnalysis.OutputVar(
-                    artifact_path,
-                    era5_short_name,
-                    new_start_date = start_date,
-                    shift_by = Dates.firstdayofmonth,
+                obs_var = ClimaAnalysis.OutputVar(artifact_path, era5_short_name)
+                ClimaAnalysis.transform_dates!(obs_var, Dates.firstdayofmonth)
+                ClimaAnalysis.set_reference_date!(obs_var, start_date)
+                (ClimaAnalysis.units(obs_var) == "kg kg**-1") && (
+                    obs_var = ClimaAnalysis.convert_units(
+                        obs_var,
+                        "g kg^-1";
+                        conversion_function = x -> 1000 * x,
+                    )
                 )
-                (ClimaAnalysis.units(obs_var) == "kg kg**-1") &&
-                    (obs_var = ClimaAnalysis.set_units(obs_var, "unitless"))
                 obs_var = ClimaAnalysis.Var.convert_dim_units(
                     obs_var,
                     "pressure_level",
@@ -195,22 +212,13 @@ function get_obs_var_in_pfull_dict()
 
     obs_var_dict["hur"] =
         (start_date) -> begin
-            obs_var = ClimaAnalysis.OutputVar(
-                artifact_path,
-                "r",
-                new_start_date = start_date,
-                shift_by = Dates.firstdayofmonth,
-            )
+            obs_var = ClimaAnalysis.OutputVar(artifact_path, "r")
+            ClimaAnalysis.transform_dates!(obs_var, Dates.firstdayofmonth)
+            ClimaAnalysis.set_reference_date!(obs_var, start_date)
             obs_var = ClimaAnalysis.Var.convert_dim_units(
                 obs_var,
                 "pressure_level",
                 "hPa";
-                conversion_function = x -> 0.01 * x,
-            )
-            # Convert from percentages (e.g. 120%) to decimal (1.20)
-            obs_var = ClimaAnalysis.Var.convert_units(
-                obs_var,
-                "unitless",
                 conversion_function = x -> 0.01 * x,
             )
             return obs_var
@@ -228,11 +236,11 @@ To add a variable to the leaderboard, add a key-value pair to the dictionary
 `compare_vars_biases_plot_extrema` whose key is a short name key is the same
 short name in `sim_var_pfull_dict` in the function `get_sim_var_pfull_dict` and
 the value is a tuple, where the first element is the lower bound and the last
-element is the upper bound for the bias plots.
+element is the upper bound for the bias plots. A variable without an entry gets a
+range symmetric about zero from the largest bias at each pressure level.
 """
 function get_compare_vars_biases_plot_extrema_pfull()
-    compare_vars_biases_plot_extrema =
-        Dict("ta" => (-5.0, 5.0), "hur" => (-0.4, 0.4), "hus" => (-0.0015, 0.0015))
+    compare_vars_biases_plot_extrema = Dict("ta" => (-5.0, 5.0), "hur" => (-40.0, 40.0))
     return compare_vars_biases_plot_extrema
 end
 
@@ -250,7 +258,7 @@ element is the upper bound for the bias plots.
 """
 function get_compare_vars_biases_heatmap_extrema_pfull()
     compare_vars_biases_heatmap_extrema =
-        Dict("ta" => (-10.0, 10.0), "hur" => (-0.4, 0.4), "hus" => (-0.001, 0.001))
+        Dict("ta" => (-10.0, 10.0), "hur" => (-40.0, 40.0), "hus" => (-1.0, 1.0))
     return compare_vars_biases_heatmap_extrema
 end
 

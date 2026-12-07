@@ -192,7 +192,7 @@ function ClimaSeaIceSimulation(
         T_sfc_new .+= eltype(T_sfc_new)(ice_properties.C_to_K)
     end
 
-    add_seaice_diagnostics!(
+    seaice_diagnostic_interval == "never" || add_seaice_diagnostics!(
         sim;
         output_dir,
         interval = TimeManager.time_to_period(seaice_diagnostic_interval),
@@ -252,6 +252,8 @@ NVTX.@annotate function Interfacer.step!(sim::ClimaSeaIceSimulation, t::ITime)
     end
     return nothing
 end
+
+Interfacer.is_overlapped(::ClimaSeaIceSimulation) = true
 
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:area_fraction}) = sim.area_fraction
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:ice_concentration}) =

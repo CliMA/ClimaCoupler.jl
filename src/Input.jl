@@ -128,7 +128,7 @@ function argparse_settings()
         help = "Sea ice simulation time step (alternative to `dt`; no default) [allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Inf\"]"
         arg_type = String
         "--checkpoint_dt"
-        help = "Time interval for checkpointing [\"90days\" (default)]"
+        help = "Time interval for checkpointing [\"90days\" (default); \"never\" disables checkpointing]"
         arg_type = String
         default = "90days"
         "--walltime_dt"

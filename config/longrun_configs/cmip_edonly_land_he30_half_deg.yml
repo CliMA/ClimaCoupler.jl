@@ -1,6 +1,6 @@
 FLOAT_TYPE: "Float64"
 atmos_config_file: "config/atmos_configs/climaatmos_edonly.yml"
-checkpoint_dt: "30days"
+checkpoint_dt: "never"
 coupler_diagnostics_period: "30days"
 coupler_diagnostics_reduction: "average"
 dt_atmos: "90secs"

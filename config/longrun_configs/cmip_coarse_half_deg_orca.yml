@@ -31,7 +31,7 @@ dt_ocean: "360secs" # 6 minutes
 dt_seaice: "360secs" # 6 minutes
 dt_cloud_fraction: "1hours"
 dt_rad: "1hours"
-#checkpoint_dt: "30days"
+checkpoint_dt: "never"
 use_coupler_diagnostics: false
 use_land_diagnostics: false
 ocean_diagnostic_interval: "never"
@@ -52,3 +52,4 @@ topography: "Earth"
 use_intersection_grid: true
 use_itime: true
 walltime_debug: true
+step_concurrently: true

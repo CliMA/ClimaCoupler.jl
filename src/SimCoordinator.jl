@@ -599,6 +599,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     # Schedules are seeded with t_start so that a restarted simulation stays on
     # the same calendar boundaries as the original run (see calendar_dt_schedule).
     schedule_checkpoint =
+        checkpoint_dt == "never" ? TimeManager.NeverSchedule() :
         TimeManager.calendar_dt_schedule(checkpoint_dt, start_date, t_start)
     checkpoint_cb =
         TimeManager.Callback(schedule_checkpoint, sim -> Checkpointer.checkpoint_sims(sim))

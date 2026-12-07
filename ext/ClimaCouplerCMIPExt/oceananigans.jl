@@ -1001,7 +1001,7 @@ Exchange-grid form of the radiative and freshwater part of
 precipitation, and runoff onto the polygons, weight radiation and snow by the
 open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto the
 tracer flux BCs.
-Only wet polygons exist, so dry cells receive exactly nothing. Assumes the 
+Only wet polygons exist, so dry cells receive exactly nothing. Assumes the
 tracer flux BCs have just been zeroed.
 """
 NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimulation, csf)

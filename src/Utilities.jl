@@ -453,7 +453,7 @@ end
 
 Construct the 2D boundary space used for coupler field exchange.
 
-The boundary space is typically the atmosphere's surface space. If 
+The boundary space is typically the atmosphere's surface space. If
 `domain_type == "column"`, we use a `PointSpace` with lat/long coordinates.
 
 # Arguments

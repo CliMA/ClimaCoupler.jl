@@ -153,10 +153,28 @@ end
         comms_ctx,
     )
 
-    # Test restore! does nothing for comms contexts, data types
+    # Test restore! does nothing for comms contexts, graph contexts, data types
     v1 = ClimaComms.context()
     v2 = ClimaComms.context()
     @test isnothing(Checkpointer.restore!(v1, v2, comms_ctx))
+
+    struct TestGraphContext <: ClimaComms.AbstractGraphContext
+        handle::Int
+    end
+    gc1 = TestGraphContext(1)
+    gc2 = TestGraphContext(2)
+    @test isnothing(Checkpointer.restore!(gc1, gc2, comms_ctx))
+
+    # `CacheIterator` skips graph contexts and yields the `Ref` itself
+    r1 = Ref(0)
+    @test only(Checkpointer.CacheIterator((; gc1, r1), Set{Symbol}())) === r1
+
+    # Mutable scalar `Ref`s are set to the saved `Ref` or bare value
+    Checkpointer.restore!(r1, Ref(2), comms_ctx)
+    @test r1[] == 2
+    b1 = Ref(false)
+    Checkpointer.restore!(b1, true, comms_ctx)
+    @test b1[]
 
     v1 = Float64
     v2 = Float32
@@ -179,9 +197,9 @@ end
     end
 
     v1 = TestStructWithIgnore(Ref(1.0), 2, [3.0, 4.0])
-    v2 = TestStructWithIgnore(Ref(1.0), 6, [7.0, 8.0])
+    v2 = TestStructWithIgnore(Ref(5.0), 6, [7.0, 8.0])
     Checkpointer.restore!(v1, v2, comms_ctx; ignore = Set([:b]))
-    @test v1.a[] == v2.a[] # Ref doesn't get restored
+    @test v1.a[] == v2.a[] # Ref gets restored in place
     @test v1.b != v2.b # Int doesn't get restored
     @test v1.c == v2.c
 end
@@ -208,11 +226,10 @@ end
         ghost_buffer::Any
         hyperdiffusion_ghost_buffer::Any
         data_handler::Any
-        graph_context::Any
         dt::Any
     end
 
-    ignore_cache = IgnoreFields([1], [1], [1], [1], [1], [1], [1])
+    ignore_cache = IgnoreFields([1], [1], [1], [1], [1], [1])
     itr = Checkpointer.CacheIterator(
         ignore_cache,
         Set([
@@ -221,7 +238,6 @@ end
             :ghost_buffer,
             :hyperdiffusion_ghost_buffer,
             :data_handler,
-            :graph_context,
             :dt,
         ]),
     )

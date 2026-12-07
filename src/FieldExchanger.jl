@@ -27,7 +27,8 @@ export update_sim!,
     update_surface_fractions!(cs::Interfacer.CoupledSimulation)
 
 Updates dynamically changing area fractions.
-Maintains the invariant that the sum of area fractions is 1 at all points.
+Maintains the invariant that the sum of area fractions is 1 at all points,
+which is asserted at initialization (`cs.step[] == 0`).
 Area fractions are expected to be defined on the boundary space of the coupled simulation,
 since they are used by the coupler.
 
@@ -89,11 +90,8 @@ function _update_surface_fractions_from_land_fraction!(cs::Interfacer.CoupledSim
         ice_concentration = cs.fields.scalar_temp2
 
         # max needed to avoid Float32 errors (see issue #271; Heisenbug on HPC)
-        Interfacer.update_field!(
-            ice_sim,
-            Val(:area_fraction),
-            max.(min.(ice_concentration, FT(1) .- land_fraction), FT(0)),
-        )
+        @. ice_concentration = max(min(ice_concentration, FT(1) - land_fraction), FT(0))
+        Interfacer.update_field!(ice_sim, Val(:area_fraction), ice_concentration)
         ice_fraction = Interfacer.get_field(ice_sim, Val(:area_fraction))
     else
         cs.fields.scalar_temp2 .= 0
@@ -102,11 +100,8 @@ function _update_surface_fractions_from_land_fraction!(cs::Interfacer.CoupledSim
 
     if haskey(cs.model_sims, :ocean_sim)
         ocean_sim = cs.model_sims.ocean_sim
-        Interfacer.update_field!(
-            ocean_sim,
-            Val(:area_fraction),
-            max.(FT(1) .- ice_fraction .- land_fraction, FT(0)),
-        )
+        @. cs.fields.scalar_temp3 = max(FT(1) - ice_fraction - land_fraction, FT(0))
+        Interfacer.update_field!(ocean_sim, Val(:area_fraction), cs.fields.scalar_temp3)
         ocean_fraction = Interfacer.get_field(ocean_sim, Val(:area_fraction))
 
         # Apply any additional constraints on the ocean and ice fractions if necessary
@@ -122,9 +117,13 @@ function _update_surface_fractions_from_land_fraction!(cs::Interfacer.CoupledSim
     cs.fields.ice_area_fraction .= ice_fraction
     cs.fields.ocean_area_fraction .= ocean_fraction
 
-    # check that the sum of area fractions is 1
-    @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
-    @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    # Checking that the area fractions sum to 1 takes two global reductions,
+    # so the check runs at initialization.
+    if iszero(cs.step[])
+        @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+        @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    end
+    return nothing
 end
 
 """

@@ -118,7 +118,7 @@ function ocean_simulation(
     substeps = simple_ocean ? 70 : 150
 
     active_cells_map = !simple_ocean
-    zstar = !simple_ocean
+    zstar = true
 
     z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = zstar)
     grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz, active_cells_map)
@@ -557,8 +557,12 @@ function FieldExchanger.align_surface_fractions!(
     cs.fields.ice_area_fraction .= ice_fraction
     cs.fields.ocean_area_fraction .= ocean_fraction
 
-    @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
-    @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    # Checking that the area fractions sum to 1 takes two global reductions,
+    # so the check runs at initialization.
+    if iszero(cs.step[])
+        @assert minimum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+        @assert maximum(ice_fraction .+ land_fraction .+ ocean_fraction) ≈ FT(1)
+    end
     return true
 end
 

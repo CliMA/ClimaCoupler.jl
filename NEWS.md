@@ -12,6 +12,30 @@ flux alongside rain. Land models provide runoff through `Interfacer.get_field(si
 which defaults to `nothing` (no runoff). Coupler checkpoints written before this change have no
 `F_runoff` and cannot be restored.
 
+#### Leaderboard: zonal means and three more comparisons
+Each bias map in `compute_leaderboard` has the zonal means of the simulation and the
+observations beside it. The variables are grouped by theme (e.g., `bias_water_annual.png`
+and `bias_water_seasonal.png`). Three more variables are compared: `prw` with ERA5 total
+column water, `clt` with CERES SYN1deg total cloud area fraction, and `ts` with Hadley/OI
+SST where the observed sea-ice concentration is at most 15%.
+
+#### Use GPCP Version 3.3 for precipitation observations
+The `precipitation_obs` artifact is now GPCP Version 3.3 monthly precipitation on a
+0.5° grid from January 1983 to November 2025, replacing GPCP Version 2.3 on a 2.5° grid
+from January 1979 to September 2024.
+
+#### Surface-fraction updates and cache restarts
+`FieldExchanger.update_surface_fractions!` and `OceananigansSimulation`'s
+`align_surface_fractions!` update the ice and ocean area fractions in place and
+check that the area fractions sum to 1 at initialization only, which removes
+two global reductions from each coupling step.
+
+`Checkpointer.restore!` sets mutable scalar `Ref`s in a model cache, such as
+the ClimaAtmos staleness flags, to their checkpointed values, which fixes
+`restart_cache` restarts that failed when a flag had changed. Existing cache
+checkpoints remain restorable. `Checkpointer` skips
+`ClimaComms.AbstractGraphContext` objects by type.
+
 #### Concurrent and overlapped component stepping
 `step_concurrently` steps sea ice then ocean in a task of their own while the
 calling task steps land then atmosphere. Component models opt in to this with

@@ -4,6 +4,14 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Add land runoff to the ocean
+`FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
+subsurface) over the land area each coupling step and spreads it uniformly over the ocean
+surface as the coupler field `F_runoff`. `OceananigansSimulation` applies this as a freshwater
+flux alongside rain. Land models provide runoff through `Interfacer.get_field(sim, Val(:runoff))`,
+which defaults to `nothing` (no runoff). Coupler checkpoints written before this change have no
+`F_runoff` and cannot be restored.
+
 #### Leaderboard: zonal means and three more comparisons
 Each bias map in `compute_leaderboard` has the zonal means of the simulation and the
 observations beside it. The variables are grouped by theme (e.g., `bias_water_annual.png`

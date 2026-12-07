@@ -5,9 +5,7 @@ albedo_model: "CouplerAlbedo"
 strict_params: false
 mode_name: "subseasonal"
 
-# derecho machine data paths
-era5_initial_condition_dir: "/glade/campaign/univ/ucit0011/cchristo/wxquest_data/initial_conditions/initial_conditions_0p25deg_dev/no_hz"
-coupler_output_dir: "/glade/derecho/scratch/cchristo/coupler_runs_v2/weatherbench"
+coupler_output_dir: "/scratch/asridhar/weatherbench_lmars"
 initial_condition: "WeatherModel"
 era5_ic_full_pressure: true
 checkpoint_dt: "1000days"
@@ -18,8 +16,7 @@ dz_bottom: 30.0
 z_elem: 130
 z_max: 70000.0
 
-hyperdiffusion_prandtl_number: 1.0
-divergence_damping_factor: 20.0
+hyperdiff: ~
 topography_damping_factor: 1.15
 
 ### Microphysics: 1M ###
@@ -28,9 +25,8 @@ topography_damping_factor: 1.15
 microphysics_model: "1M"
 atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
 coupler_toml: ["toml/amip_progedmf_1m.toml"]
-dt: "20secs"
+dt: "30secs"
 dt_cpl: "20secs"
-vorticity_hyperdiffusion_coefficient: 0.16
 
 land_fraction_source: "era5"
 binary_area_fraction: false
@@ -39,15 +35,11 @@ binary_area_fraction: false
 land_model: "integrated"
 lai_source: "modis_monthly_climatology"
 
-### bucket land ###
-# land_model: "bucket"
-# bucket_albedo_type: "map_temporal"
-
 land_spun_up_ic: false
 land_temperature_anomaly: "nothing"
 use_land_diagnostics: false
 radiation_reset_rng_seed: true
-start_date: "20200101"
+start_date: "20100701"
 surface_setup: "PrescribedSurface"
 atmos_progress_interval: "1days"
 topo_smoothing: false

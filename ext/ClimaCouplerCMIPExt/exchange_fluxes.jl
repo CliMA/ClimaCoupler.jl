@@ -166,6 +166,8 @@ end
 # `FluxCalculator.compute_surface_fluxes!` (surface density and saturation
 # humidity from the atmospheric state, zero surface velocity, zero
 # displacement height), but with scalar inputs so it can run inside a kernel.
+# `salinity_factor` multiplies the saturation specific humidity over seawater
+# (`ocean_salinity_q_factor`).
 @inline function _polygon_surface_fluxes(
     surface_fluxes_params,
     thermo_params,
@@ -180,6 +182,7 @@ end
     height_int,
     height_sfc,
     T_sfc,
+    salinity_factor = typeof(T_atmos)(Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR),
 )
     FT = typeof(T_atmos)
     ρ_sfc = SF.surface_density(
@@ -192,7 +195,8 @@ end
         FT(0), # q_liq
         FT(0), # q_ice
     )
-    q_sfc = TD.q_vap_saturation(thermo_params, T_sfc, ρ_sfc, FT(0), FT(0))
+    q_sat = TD.q_vap_saturation(thermo_params, T_sfc, ρ_sfc, FT(0), FT(0))
+    q_sfc = salinity_factor * q_sat
     uv_int = StaticArrays.SVector(u_atmos, v_atmos)
     return FluxCalculator.get_surface_fluxes(
         surface_fluxes_params,
@@ -259,6 +263,7 @@ end
     surface_fluxes_params,
     thermo_params,
     config,
+    salinity_factor,
 )
     k = @index(Global)
     @inbounds out = _polygon_surface_fluxes(
@@ -275,23 +280,26 @@ end
         fs.height_int[k],
         fs.height_sfc[k],
         fs.T_sfc[k],
+        salinity_factor,
     )
     _store_ocean_polygon_fluxes!(fs, k, out)
 end
 
 """
     compute_ocean_polygon_fluxes!(fs::ExchangeFluxState, surface_fluxes_params,
-                                  thermo_params, config)
+                                  thermo_params, config, salinity_factor)
 
 Run the SurfaceFluxes evaluation for every exchange-grid polygon, storing the
 flux outputs and adding them to the running time accumulators (fused), then
-incrementing `fs.n_acc`.
+incrementing `fs.n_acc`. `salinity_factor` multiplies the saturation specific
+humidity over seawater (`ocean_salinity_q_factor`).
 """
 NVTX.@annotate function compute_ocean_polygon_fluxes!(
     fs::ExchangeFluxState,
     surface_fluxes_params,
     thermo_params,
     config,
+    salinity_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     backend = KernelAbstractions.get_backend(fs.F_sh)
     launch_kernel!(
@@ -302,6 +310,7 @@ NVTX.@annotate function compute_ocean_polygon_fluxes!(
         surface_fluxes_params,
         thermo_params,
         config,
+        eltype(fs.F_sh)(salinity_factor),
     )
     fs.n_acc[] += 1
     return nothing

@@ -735,7 +735,8 @@ end
 """
     FluxCalculator.compute_surface_fluxes!(csf, sim::OceananigansSimulation,
                                            atmos_sim, thermo_params,
-                                           accumulator = nothing)
+                                           accumulator = nothing;
+                                           ocean_salinity_q_factor)
 
 Compute atmosphere-ocean turbulent fluxes on the exchange (intersection)
 grid: one SurfaceFluxes evaluation per polygon, with the atmospheric state
@@ -747,14 +748,16 @@ derived) area-fraction weighting for the coupler sums and triggers the
 ocean-side push or the accumulator.
 
 Falls back to the generic boundary-space computation when the exchange grid
-is not active.
+is not active. On both paths the surface saturation specific humidity is
+multiplied by `ocean_salinity_q_factor` (default 0.98; 1 leaves it unchanged).
 """
 NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
     csf,
     sim::OceananigansSimulation,
     atmos_sim::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     remapping = sim.remapping
     if !remapping.use_exchange_grid
@@ -771,7 +774,8 @@ NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
             sim,
             atmos_sim,
             thermo_params,
-            accumulator,
+            accumulator;
+            ocean_salinity_q_factor,
         )
     end
 
@@ -797,7 +801,13 @@ NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
         SF.COARE3RoughnessParams{FT}(),
         SF.ConstantGustinessSpec(FT(1)),
     )
-    compute_ocean_polygon_fluxes!(fs, surface_fluxes_params, thermo_params, config)
+    compute_ocean_polygon_fluxes!(
+        fs,
+        surface_fluxes_params,
+        thermo_params,
+        config,
+        FT(ocean_salinity_q_factor),
+    )
 
     # The ocean fluxes apply to the open-water part of each polygon.
     @. fs.scratch2 = 1 - fs.sic

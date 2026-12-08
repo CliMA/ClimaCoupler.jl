@@ -35,6 +35,7 @@ function turbulent_fluxes!(cs::Interfacer.CoupledSimulation; slow_frozen::Bool =
         cs.thermo_params,
         cs.flux_accumulators;
         slow_frozen,
+        ocean_salinity_q_factor = cs.ocean_salinity_q_factor,
     )
     push_ready_accumulators!(
         cs.model_sims,
@@ -47,7 +48,8 @@ end
 
 """
     turbulent_fluxes!(cs::CoupledSimulation; slow_frozen = false)
-    turbulent_fluxes!(fields, model_sims, thermo_params, flux_accumulators = (;); slow_frozen = false)
+    turbulent_fluxes!(fields, model_sims, thermo_params, flux_accumulators = (;);
+                      slow_frozen = false, ocean_salinity_q_factor)
 
 Compute turbulent fluxes and associated quantities. Store the results in `fields` as
 area-weighted sums.
@@ -67,6 +69,8 @@ Args:
     simulation name (the same keys as `model_sims`). Entries are only present
     for slow explicit surfaces; the default empty NamedTuple disables
     accumulation entirely.
+- `ocean_salinity_q_factor`: factor on the surface saturation specific humidity of
+    `:coare3` (ocean) surfaces; passed to `compute_surface_fluxes!`.
 
 (NB: Radiation surface fluxes are calculated by the atmosphere.)
 """
@@ -76,6 +80,7 @@ function turbulent_fluxes!(
     thermo_params,
     flux_accumulators = (;);
     slow_frozen::Bool = false,
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     atmos_sim = model_sims.atmos_sim
     flux_names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture)
@@ -99,7 +104,14 @@ function turbulent_fluxes!(
             sim isa Interfacer.AbstractImplicitFluxSimulation && continue
             Interfacer.is_overlapped(sim) || continue
             accumulator = get(flux_accumulators, name, nothing)
-            compute_surface_fluxes!(csf, sim, atmos_sim, thermo_params, accumulator)
+            compute_surface_fluxes!(
+                csf,
+                sim,
+                atmos_sim,
+                thermo_params,
+                accumulator;
+                ocean_salinity_q_factor,
+            )
         end
         for (p, q) in zip(flux_names, cache_names)
             getproperty(csf, q) .= getproperty(csf, p)
@@ -115,7 +127,14 @@ function turbulent_fluxes!(
         # `accumulator` is `nothing` for fast surfaces (and for atmos, which is
         # also iterated but whose `compute_surface_fluxes!` is a no-op).
         accumulator = get(flux_accumulators, name, nothing)
-        compute_surface_fluxes!(csf, sim, atmos_sim, thermo_params, accumulator)
+        compute_surface_fluxes!(
+            csf,
+            sim,
+            atmos_sim,
+            thermo_params,
+            accumulator;
+            ocean_salinity_q_factor,
+        )
     end
     return nothing
 end
@@ -401,7 +420,8 @@ end
 update_turbulent_fluxes!(sim::Interfacer.AbstractSurfaceStub, fields::NamedTuple) = nothing
 
 """
-    compute_surface_fluxes!(csf, sim, atmos_sim, thermo_params)
+    compute_surface_fluxes!(csf, sim, atmos_sim, thermo_params,
+                            accumulator = nothing; ocean_salinity_q_factor)
 
 This function computes surface fluxes between the input component model
 simulation and the atmosphere.
@@ -426,13 +446,18 @@ in the future.
 
 The roughness model is obtained from the simulation via `get_field(sim, Val(:roughness_model))`.
 Ocean simulations return `:coare3`, while land and ice simulations return `:constant` (the default).
+For `:coare3` surfaces the surface saturation specific humidity is multiplied by
+`ocean_salinity_q_factor`, in (0, 1]. The default,
+`Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR` = 0.98, represents 35 psu seawater;
+1 leaves it unchanged.
 """
 function compute_surface_fluxes!(
     csf,
     sim::Interfacer.AbstractAtmosSimulation,
     atmos_sim::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     # do nothing for atmos model
     return nothing
@@ -443,7 +468,8 @@ function compute_surface_fluxes!(
     sim::Interfacer.AbstractImplicitFluxSimulation,
     atmos_sim::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     # do nothing for implicit flux surface model
     return nothing
@@ -454,7 +480,8 @@ NVTX.@annotate function compute_surface_fluxes!(
     sim::Interfacer.AbstractSurfaceSimulation,
     atmos_sim::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     boundary_space = axes(csf)
     FT = CC.Spaces.undertype(boundary_space)
@@ -480,7 +507,12 @@ NVTX.@annotate function compute_surface_fluxes!(
         0, # q_ice
     )
 
-    csf.scalar_temp2 .= TD.q_vap_saturation.(thermo_params, T_sfc, ρ_sfc, 0, 0)
+    # Over ocean (`:coare3` roughness), sea salt lowers the saturation vapor
+    # pressure (Raoult's law; a factor of about 0.98 at 35 psu).
+    roughness_model = Interfacer.get_field(sim, Val(:roughness_model))
+    salinity_factor = roughness_model === :coare3 ? FT(ocean_salinity_q_factor) : one(FT)
+    csf.scalar_temp2 .=
+        salinity_factor .* TD.q_vap_saturation.(thermo_params, T_sfc, ρ_sfc, 0, 0)
     q_sfc = csf.scalar_temp2
 
     # Set SurfaceFluxConfig containing models for roughness and gustiness

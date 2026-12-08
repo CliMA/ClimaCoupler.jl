@@ -207,6 +207,7 @@ specific timesteps should be specified, rather than only `dt`.
 | `--ocean_vertical_levels` | Int | `60` | Any positive integer | Number of vertical levels of the Oceananigans ocean model |
 | `--use_intersection_grid` | Bool | `true` | `true`, `false` | Whether to use the atmosphere-ocean intersection (exchange) grid for surface fractions and ocean/sea-ice fluxes with Oceananigans. Automatically disabled for column runs and distributed (MPI) runs |
 | `--sst_adjustment` | Float64 | `0.0` | Any real number | Adjustment added to the prescribed SST after conversion to Kelvin |
+| `--ocean_salinity_q_factor` | Float64 | `0.98` | `0 < f <= 1` | Factor on the saturation specific humidity over ocean (`:coare3` roughness) surfaces. `0.98` represents the lowering of the saturation vapor pressure by the salt in 35 psu seawater; `1.0` gives the pure-water value |
 | `--ocean_progress_interval` | String | `"never"` | `"Nsecs"`, `"Nmins"`, `"Nhours"`, `"Ndays"`, `"Nmonths"`, `"never"` | Time interval for printing ocean progress information. Set to `"never"` to disable. |
 | `--ocean_diagnostic_interval` | String | `"1days"` | `"Nsecs"`, `"Nmins"`, `"Nhours"`, `"Ndays"`, `"Nmonths"` | Time interval between ocean surface diagnostic outputs (Oceananigans only) |
 | `--ocean_3d_diagnostic_interval` | String | `nothing` | `"Nsecs"`, `"Nmins"`, `"Nhours"`, `"Ndays"`, `"Nmonths"` | Time interval between 3D ocean diagnostic outputs (Oceananigans only). Defaults to `ocean_diagnostic_interval` |

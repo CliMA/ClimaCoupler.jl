@@ -293,6 +293,10 @@ function argparse_settings()
         help = "Boolean flag indicating whether to use the atmosphere-ocean intersection (exchange) grid for surface fractions and ocean/sea-ice fluxes with Oceananigans. Automatically disabled for unsupported setups (column mode, distributed runs). [`true` (default), `false`]"
         arg_type = Bool
         default = true
+        "--ocean_salinity_q_factor"
+        help = "Factor on the saturation specific humidity over ocean (:coare3 roughness) surfaces, for the vapor-pressure lowering by sea salt [0.98 (default, 35 psu seawater); 1.0 for pure water]"
+        arg_type = Float64
+        default = ClimaCoupler.Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR
         "--sst_adjustment"
         help = "Adjustment to add to prescribed SST after conversion to Kelvin (default: 0.0)"
         arg_type = Float64
@@ -624,6 +628,18 @@ function get_coupler_args(config_dict::Dict)
     ocean_vertical_levels = config_dict["ocean_vertical_levels"]
     use_intersection_grid = config_dict["use_intersection_grid"]
     sst_adjustment = FT(config_dict["sst_adjustment"])
+    ocean_salinity_q_factor = FT(
+        get(
+            config_dict,
+            "ocean_salinity_q_factor",
+            ClimaCoupler.Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
+        ),
+    )
+    (zero(FT) < ocean_salinity_q_factor <= one(FT)) || throw(
+        ArgumentError(
+            "ocean_salinity_q_factor must satisfy 0 < ocean_salinity_q_factor <= 1; got $ocean_salinity_q_factor",
+        ),
+    )
     ocean_progress_interval = config_dict["ocean_progress_interval"]
     ocean_diagnostic_interval = config_dict["ocean_diagnostic_interval"]
     ocean_3d_diagnostic_interval =
@@ -720,6 +736,7 @@ function get_coupler_args(config_dict::Dict)
         ocean_vertical_levels,
         use_intersection_grid,
         sst_adjustment,
+        ocean_salinity_q_factor,
         ocean_progress_interval,
         ocean_diagnostic_interval,
         ocean_3d_diagnostic_interval,

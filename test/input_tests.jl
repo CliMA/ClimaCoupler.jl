@@ -20,6 +20,7 @@ import YAML
           joinpath(pkgdir(ClimaCoupler), "config/ci_configs/amip_default.yml")
     @test parsed["FLOAT_TYPE"] == "Float64"
     @test parsed["mode_name"] == "amip"  # default value
+    @test parsed["ocean_salinity_q_factor"] == 0.98  # default value
 
     # Test with custom arguments
     # We use try/finally to ensure ARGS is restored even if the test fails,
@@ -180,6 +181,22 @@ end
     config_dict["walltime_debug"] = true
     @test Input.get_coupler_args(config_dict).walltime_debug == true
     delete!(config_dict, "walltime_debug") # undo
+
+    # ocean_salinity_q_factor defaults to 0.98, passes valid values through in
+    # the simulation float type, and must lie in (0, 1]
+    @test args.ocean_salinity_q_factor === 0.98
+    config_dict["ocean_salinity_q_factor"] = 1.0
+    @test Input.get_coupler_args(config_dict).ocean_salinity_q_factor === 1.0
+    config_dict["FLOAT_TYPE"] = "Float32"
+    @test Input.get_coupler_args(config_dict).ocean_salinity_q_factor === 1.0f0
+    delete!(config_dict, "ocean_salinity_q_factor")
+    @test Input.get_coupler_args(config_dict).ocean_salinity_q_factor === 0.98f0
+    config_dict["FLOAT_TYPE"] = "Float64" # undo
+    for bad in (0.0, -0.5, 1.05, NaN)
+        config_dict["ocean_salinity_q_factor"] = bad
+        @test_throws ArgumentError Input.get_coupler_args(config_dict)
+    end
+    delete!(config_dict, "ocean_salinity_q_factor") # undo
 end
 
 @testset "get_diag_period" begin

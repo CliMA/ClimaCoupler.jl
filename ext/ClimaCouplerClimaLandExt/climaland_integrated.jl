@@ -448,7 +448,8 @@ end
 
 ## Extend functions for land-specific flux calculation
 """
-    compute_surface_fluxes!(csf, sim::ClimaLandSimulation, atmos_sim, thermo_params, accumulator = nothing)
+    compute_surface_fluxes!(csf, sim::ClimaLandSimulation, atmos_sim, thermo_params,
+                            accumulator = nothing; ocean_salinity_q_factor)
 
 This function computes surface fluxes between the integrated land model
 simulation and the atmosphere.
@@ -478,7 +479,8 @@ function FluxCalculator.compute_surface_fluxes!(
     sim::ClimaLandSimulation,
     atmos_sim::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     p = sim.integrator.p
 

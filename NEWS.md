@@ -4,6 +4,17 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Salinity factor on the saturation humidity over ocean
+The surface specific humidity over ocean (`:coare3` roughness) surfaces is the
+saturation specific humidity multiplied by `ocean_salinity_q_factor`, which
+represents the lowering of the saturation vapor pressure by sea salt (Raoult's
+law). The default is 0.98, the value for 35 psu seawater used by COARE and
+IFS; `--ocean_salinity_q_factor 1.0` gives the pure-water value of earlier
+versions. With the default, the latent heat flux over ocean is about 6% lower
+for the same atmospheric and surface state. The factor reaches every
+`compute_surface_fluxes!` method as a keyword argument, so methods that extend
+`compute_surface_fluxes!` must accept `ocean_salinity_q_factor`.
+
 #### Add land runoff to the ocean
 `FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
 subsurface) over the land area each coupling step and spreads it uniformly over the ocean

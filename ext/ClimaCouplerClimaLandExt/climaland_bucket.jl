@@ -355,7 +355,8 @@ end
 
 ## Extend functions for land-specific flux calculation
 """
-    compute_surface_fluxes!(csf, sim::BucketSimulation, atmos_sim, thermo_params, accumulator = nothing)
+    compute_surface_fluxes!(csf, sim::BucketSimulation, atmos_sim, thermo_params,
+                            accumulator = nothing; ocean_salinity_q_factor)
 
 This function computes surface fluxes between the bucket simulation and the atmosphere.
 
@@ -382,7 +383,8 @@ function FluxCalculator.compute_surface_fluxes!(
     sim::BucketSimulation,
     atmos_sim::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     Y, p, model = sim.integrator.u, sim.integrator.p, sim.model
 

@@ -178,7 +178,8 @@ function FluxCalculator.compute_surface_fluxes!(
     sim::CountingSurface,
     ::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     sim.ncalls += 1
     csf.F_sh .+= sim.contribution

@@ -264,7 +264,10 @@ Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_temperature}) =
     sim.ice_properties.C_to_K + top_thermodynamics(sim).top_surface_temperature
 
 """
-    FluxCalculator.compute_surface_fluxes!(csf, sim::ClimaSeaIceSimulation, atmos_sim, thermo_params)
+    FluxCalculator.compute_surface_fluxes!(csf, sim::ClimaSeaIceSimulation,
+                                           atmos_sim, thermo_params,
+                                           accumulator = nothing;
+                                           ocean_salinity_q_factor)
 
 Compute surface fluxes for `ClimaSeaIceSimulation`, iteratively diagnosing T_sfc
 via the per-column `update_T_sfc_cb` closure (from `ClimaCouplerCMIPExt.update_T_sfc`) to satisfy
@@ -278,7 +281,8 @@ NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
     sim::ClimaSeaIceSimulation,
     atmos_sim::Interfacer.AbstractAtmosSimulation,
     thermo_params,
-    accumulator = nothing,
+    accumulator = nothing;
+    ocean_salinity_q_factor = Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR,
 )
     if sim.remapping.use_exchange_grid
         compute_ice_exchange_fluxes!(csf, sim, atmos_sim, thermo_params, accumulator)

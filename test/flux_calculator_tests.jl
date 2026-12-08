@@ -680,3 +680,190 @@ FluxCalculator.ocean_seaice_fluxes!(::SteppingOcean, ice_sim::CountingSeaIce) =
     FluxCalculator.ocean_seaice_fluxes!(cs)
     @test ice_sim.call_count[] == 1
 end
+
+# COARE3 ocean and constant-roughness sea-ice stubs for the
+# ocean_salinity_q_factor dispatch. `O` marks an ocean that is overlapped
+# (stepped across coupling steps), so `turbulent_fluxes!` computes its fluxes in
+# the cached first pass.
+struct TestCoare3Ocean{I, O} <: Interfacer.AbstractSurfaceSimulation
+    integrator::I
+end
+TestCoare3Ocean(integrator; overlapped = false) =
+    TestCoare3Ocean{typeof(integrator), overlapped}(integrator)
+Interfacer.is_overlapped(::TestCoare3Ocean{I, O}) where {I, O} = O
+Interfacer.get_field(sim::TestCoare3Ocean, ::Val{:surface_temperature}) = sim.integrator.T
+Interfacer.get_field(sim::TestCoare3Ocean, ::Val{:area_fraction}) =
+    sim.integrator.p.area_fraction
+Interfacer.get_field(sim::TestCoare3Ocean, ::Val{:roughness_model}) = :coare3
+Interfacer.get_field(sim::TestCoare3Ocean, ::Val{:coare3_roughness_params}) =
+    sim.integrator.p.coare3_roughness_params
+FluxCalculator.update_turbulent_fluxes!(sim::TestCoare3Ocean, fields::NamedTuple) =
+    (@. sim.integrator.p.F_lh = fields.F_lh; nothing)
+
+struct TestConstantIce{I} <: Interfacer.AbstractSurfaceSimulation
+    integrator::I
+end
+Interfacer.get_field(sim::TestConstantIce, ::Val{:surface_temperature}) = sim.integrator.T
+Interfacer.get_field(sim::TestConstantIce, ::Val{:roughness_momentum}) =
+    sim.integrator.p.z0m
+Interfacer.get_field(sim::TestConstantIce, ::Val{:roughness_buoyancy}) =
+    sim.integrator.p.z0b
+Interfacer.get_field(sim::TestConstantIce, ::Val{:area_fraction}) =
+    sim.integrator.p.area_fraction
+Interfacer.get_field(sim::TestConstantIce, ::Val{:roughness_model}) = :constant
+FluxCalculator.update_turbulent_fluxes!(sim::TestConstantIce, fields::NamedTuple) =
+    (@. sim.integrator.p.F_lh = fields.F_lh; nothing)
+
+@testset "ocean_salinity_q_factor (:coare3 only, default 0.98) for FT=$FT" for FT in (
+    Float32,
+    Float64,
+)
+    boundary_space = CC.CommonSpaces.CubedSphereSpace(
+        FT;
+        radius = FT(6.371e6),
+        n_quad_points = 4,
+        h_elem = 2,
+    )
+    p_atm = (;
+        energy_bc = zeros(boundary_space),
+        ρq_tot_bc = zeros(boundary_space),
+        uₕ_bc = ones(boundary_space),
+        z = ones(boundary_space) .* FT(15),
+        height_sfc = zeros(boundary_space),
+        u = ones(boundary_space) .* FT(7),
+        v = ones(boundary_space) .* FT(2),
+    )
+    Y_atm = (;
+        ρ = ones(boundary_space) .* FT(1.2),
+        T = ones(boundary_space) .* FT(298),
+        q = ones(boundary_space) .* FT(0.015),
+    )
+    atmos_sim = TestAtmos((; FT = FT), nothing, (; Y_atm..., p = p_atm))
+    thermo_params = get_thermo_params(atmos_sim)
+    sf_params = FluxCalculator.get_surface_params(atmos_sim)
+
+    coare3_rp = CC.Fields.Field(SF.COARE3RoughnessParams{FT}, boundary_space)
+    coare3_rp .= SF.COARE3RoughnessParams{FT}()
+
+    make_ocean(overlapped) = TestCoare3Ocean(
+        (;
+            T = ones(boundary_space) .* FT(300),
+            p = (;
+                area_fraction = ones(boundary_space) .* FT(0.6),
+                coare3_roughness_params = coare3_rp,
+                F_lh = zeros(boundary_space),
+            ),
+        );
+        overlapped,
+    )
+    make_ice() = TestConstantIce((;
+        T = ones(boundary_space) .* FT(270),
+        p = (;
+            z0m = FT(1e-3),
+            z0b = FT(1e-3),
+            area_fraction = ones(boundary_space) .* FT(0.4),
+            F_lh = zeros(boundary_space),
+        ),
+    ))
+
+    flux_names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture)
+    function run_flux(salinity_arg; overlapped = false)
+        ocean_sim = make_ocean(overlapped)
+        ice_sim = make_ice()
+        model_sims = (; atmos_sim, ocean_sim, ice_sim)
+        # The overlapped path runs only when the coupler fields hold the slow
+        # caches.
+        names = Interfacer.default_coupler_fields()
+        overlapped && append!(names, Interfacer.slow_cache_name.(collect(flux_names)))
+        fields = Interfacer.init_coupler_fields(FT, names, boundary_space)
+        FieldExchanger.import_static_fields!(fields, model_sims)
+        FieldExchanger.import_atmos_fields!(fields, model_sims)
+        if isnothing(salinity_arg)
+            FluxCalculator.turbulent_fluxes!(fields, model_sims, thermo_params)
+        else
+            FluxCalculator.turbulent_fluxes!(
+                fields,
+                model_sims,
+                thermo_params;
+                ocean_salinity_q_factor = salinity_arg,
+            )
+        end
+        return (;
+            fields,
+            ocean_F_lh = ocean_sim.integrator.p.F_lh,
+            ice_F_lh = ice_sim.integrator.p.F_lh,
+        )
+    end
+    same(a, b) = all(parent(a) .=== parent(b))
+
+    res_default = run_flux(nothing)
+    res_one = run_flux(FT(1))
+    res_098 = run_flux(FT(0.98))
+
+    # The default is 0.98: omitting the factor is bitwise identical to passing
+    # it.
+    @test Interfacer.DEFAULT_OCEAN_SALINITY_Q_FACTOR == 0.98
+    for fname in flux_names
+        @test same(
+            getproperty(res_default.fields, fname),
+            getproperty(res_098.fields, fname),
+        )
+    end
+    @test same(res_default.ocean_F_lh, res_098.ocean_F_lh)
+
+    # Sea ice (:constant roughness) is unaffected by the factor.
+    @test same(res_098.ice_F_lh, res_one.ice_F_lh)
+
+    # The ocean (:coare3) sees exactly 0.98 q_sat with the default, and the
+    # unscaled q_sat with a factor of 1.
+    T_ocn = ones(boundary_space) .* FT(300)
+    ρ_sfc = SF.surface_density.(
+        sf_params,
+        res_098.fields.T_atmos,
+        res_098.fields.ρ_atmos,
+        T_ocn,
+        res_098.fields.height_int .- res_098.fields.height_sfc,
+        res_098.fields.q_tot_atmos,
+        0,
+        0,
+    )
+    q_sat = TD.q_vap_saturation.(thermo_params, T_ocn, ρ_sfc, 0, 0)
+    uv_int = StaticArrays.SVector.(res_098.fields.u_int, res_098.fields.v_int)
+    cfg_coare = SF.SurfaceFluxConfig.(coare3_rp, SF.ConstantGustinessSpec(FT(1)))
+    ocean_fluxes(q_sfc) = FluxCalculator.get_surface_fluxes.(
+        sf_params,
+        uv_int,
+        res_098.fields.T_atmos,
+        res_098.fields.q_tot_atmos,
+        res_098.fields.q_liq_atmos,
+        res_098.fields.q_ice_atmos,
+        res_098.fields.ρ_atmos,
+        res_098.fields.height_int,
+        uv_int .* FT(0),
+        T_ocn,
+        q_sfc,
+        res_098.fields.height_sfc,
+        FT(0),
+        cfg_coare,
+    )
+    expected_ocn = ocean_fluxes(FT(0.98) .* q_sat)
+    @test same(res_098.ocean_F_lh, expected_ocn.F_lh)
+    @test same(res_one.ocean_F_lh, ocean_fluxes(q_sat).F_lh)
+    @test all(parent(res_098.ocean_F_lh) .< parent(res_one.ocean_F_lh))
+
+    # The overlapped (cached first-pass) ocean receives the same factor: its
+    # fluxes and the combined fields equal the non-overlapped run, and the
+    # cached share of F_lh is the ocean's area-weighted flux alone.
+    res_098_ovl = run_flux(FT(0.98); overlapped = true)
+    @test same(res_098_ovl.ocean_F_lh, res_098.ocean_F_lh)
+    @test same(res_098_ovl.ice_F_lh, res_098.ice_F_lh)
+    for fname in flux_names
+        @test parent(getproperty(res_098_ovl.fields, fname)) ≈
+              parent(getproperty(res_098.fields, fname))
+    end
+    @test parent(res_098_ovl.fields.slow_F_lh) ≈ parent(FT(0.6) .* expected_ocn.F_lh)
+    @test all(
+        parent(res_098_ovl.ocean_F_lh) .<
+        parent(run_flux(FT(1); overlapped = true).ocean_F_lh),
+    )
+end

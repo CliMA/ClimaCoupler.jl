@@ -327,6 +327,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         ocean_vertical_levels,
         use_intersection_grid,
         sst_adjustment,
+        ocean_salinity_q_factor,
         ocean_progress_interval,
         ocean_diagnostic_interval,
         ocean_3d_diagnostic_interval,
@@ -663,6 +664,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         save_cache,
         Interfacer.SteppingSchedule(step_concurrently, overlap_slow_surfaces),
         flux_accumulators,
+        ocean_salinity_q_factor,
     )
 
     ## Restart component model states if specified

@@ -119,9 +119,23 @@ struct CoupledSimulation{
     save_cache::SC
     schedule::SS
     flux_accumulators::NTFA
+    ocean_salinity_q_factor::FT
 end
 
-CoupledSimulation{FT}(args...) where {FT} = CoupledSimulation{FT, typeof.(args)...}(args...)
+"""
+    DEFAULT_OCEAN_SALINITY_Q_FACTOR
+
+Default factor on the saturation specific humidity over `:coare3` (ocean)
+surfaces: 0.98, the lowering of the saturation vapor pressure by the salt in
+35 psu seawater (Raoult's law). A factor of 1 gives the pure-water value.
+"""
+const DEFAULT_OCEAN_SALINITY_Q_FACTOR = 0.98
+
+# `ocean_salinity_q_factor`, the last argument, is optional.
+CoupledSimulation{FT}(args::Vararg{Any, 16}) where {FT} =
+    CoupledSimulation{FT}(args..., DEFAULT_OCEAN_SALINITY_Q_FACTOR)
+CoupledSimulation{FT}(args::Vararg{Any, 17}) where {FT} =
+    CoupledSimulation{FT, typeof.(Base.front(args))...}(args...)
 
 function Base.show(io::IO, sim::CoupledSimulation)
     device_type = nameof(typeof(ClimaComms.device(sim)))

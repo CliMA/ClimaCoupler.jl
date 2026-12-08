@@ -102,6 +102,40 @@ the ice reading a value computed against an ocean that had already been clamped.
 that precedes the shared step, and `dt_ocean == dt_seaice` is required when coupling
 Oceananigans to ClimaSeaIce so that shared cadence exists.
 
+## Screen-level temperature and humidity
+
+`turbulent_fluxes!` stores the air temperature `T_2m` [K] and specific humidity
+`q_2m` [kg/kg] at the screen level, 2 m above the apparent sink for heat
+(`d + z0h`), in the coupler fields, area-weighted over the surfaces like the
+fluxes. For every surface whose fluxes the coupler computes,
+`get_surface_fluxes` evaluates them from the Monin-Obukhov profiles of the
+SurfaceFluxes solve (`SurfaceFluxes.screen_level_values`), interpolating toward
+the interior vapor specific humidity (`q_tot - q_liq - q_ice`), on the boundary
+space and on the exchange grid alike.
+
+The land models use ClimaLand's reconstruction of the profiles of their flux
+solves (`ClimaLand.screen_level_values`), which interpolates toward the land
+driver humidity `q_tot_atmos` to stay consistent with ClimaLand's own flux
+solves. For the integrated land model, `T_2m` and `q_2m` are its `t2m` and
+`q2m` diagnostics, the means over soil, snow, and canopy weighted by area and
+heat conductance. They are evaluated right after each land step, while the
+land simulation's cache field `p.drivers` still holds the atmospheric forcing
+of its flux solves (whenever `dt_land <= Δt_cpl`), and kept on the
+`ClimaLandSimulation` until `turbulent_fluxes!` adds them to the coupler
+fields, because `exchange!` overwrites `p.drivers` in between. Their forcing is
+therefore one coupling step older than that of the other surfaces, which use the
+current atmospheric state, and the atmosphere, which receives `T_2m` before it
+steps, reads them one coupling step after the land fluxes of the same land step.
+No atmospheric tendency reads `T_2m`, so the lag affects only the `tas` and
+`huss` output. The bucket computes its fluxes and profile state in one
+`ClimaLand.turbulent_fluxes_at_a_point` solve per coupling step and evaluates
+`ClimaLand.screen_level_values` into a pre-allocated buffer.
+[`FluxCalculator.add_screen_level_values!`](@ref) adds the values of a surface,
+weighted by its area fraction.
+
+The atmosphere receives `T_2m`, which ClimaAtmos reports as `tas`, and the
+coupler diagnostics include `q_2m` as `huss`.
+
 ## FluxCalculator API
 
 ```@docs
@@ -118,4 +152,6 @@ Oceananigans to ClimaSeaIce so that shared cadence exists.
     FluxCalculator.push_and_reset!
     FluxCalculator.push_ready_accumulators!
     FluxCalculator.reset!
+    FluxCalculator.SCREEN_HEIGHT
+    FluxCalculator.add_screen_level_values!
 ```

@@ -105,6 +105,8 @@ The default coupler exchange fields are the following, defined in
 | `LW_d`                | downward LW flux at the surface                             | W m⁻²      |
 | `emissivity`          | surface emissivity                                          | -          |
 | `T_sfc`               | surface temperature, averaged across components             | K          |
+| `T_2m`                | screen-level (2 m) air temperature, area-weighted           | K          |
+| `q_2m`                | screen-level (2 m) specific humidity, area-weighted         | kg kg⁻¹    |
 | `P_liq`               | liquid precipitation                                        | kg m⁻² s⁻¹ |
 | `P_snow`              | snow precipitation                                          | kg m⁻² s⁻¹ |
 | `scalar_temp1`        | a surface scalar field used for intermediate calculations   | -          |

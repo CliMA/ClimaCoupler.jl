@@ -541,7 +541,8 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     foreach(sim -> Interfacer.add_coupler_fields!(coupler_field_names, sim), model_sims)
 
     energy_check && push!(coupler_field_names, :P_net)
-    # The overlapped surfaces' share of each blended quantity and turbulent flux.
+    # The overlapped surfaces' share of each blended quantity, turbulent flux, and
+    # screen-level value.
     overlap_slow_surfaces && append!(
         coupler_field_names,
         Interfacer.slow_cache_name.([
@@ -554,6 +555,8 @@ function _build_coupled_simulation(config_dict::AbstractDict)
             :F_lh,
             :F_sh,
             :F_turb_moisture,
+            :T_2m,
+            :q_2m,
         ]),
     )
 

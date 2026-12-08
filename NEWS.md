@@ -16,6 +16,18 @@ of as a whole cache.
   - **Breaking:** land, prescribed ocean, and prescribed sea-ice cache checkpoints written before
     this change cannot be restored with `restart_cache = true`.
 
+#### Screen-level temperature and humidity
+`turbulent_fluxes!` stores the air temperature `T_2m` and specific humidity `q_2m` 2 m above
+the apparent sink for heat in the coupler fields, area-weighted over the surfaces. Over
+surfaces whose fluxes the coupler computes, they come from the profiles of the SurfaceFluxes
+solve (`SurfaceFluxes.screen_level_values`, hence SurfaceFluxes 1.5 or later); over land,
+from ClimaLand's reconstruction of the profiles of its flux solves
+(`ClimaLand.screen_level_values`; ClimaLand 1.17.1 or later evaluates the `t2m` and `q2m` of
+the integrated land model without allocating). `ClimaAtmosSimulation` receives `T_2m` (hence
+ClimaAtmos 0.43.2 or later), so `tas` in coupled runs reports the 2 m air temperature, and
+the coupler diagnostics include `huss`. Coupler checkpoints written before this change lack
+`T_2m` and `q_2m` and cannot be restored.
+
 #### Seawater saturation specific humidity over ocean
 The surface specific humidity over ocean (`:coare3` roughness) surfaces is
 `Thermodynamics.q_vap_saturation_seawater`: the saturation specific humidity over liquid water

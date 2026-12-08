@@ -37,22 +37,6 @@ function build_sim(outdir)
 end
 
 """
-    small_gpu_atmos_config(path, outdir)
-
-Return `path`, or, when `WARMUP_H_ELEM` is set, a copy in `outdir` with `h_elem`
-overridden, so the coupled workloads fit on a small GPU.
-"""
-function small_gpu_atmos_config(path, outdir)
-    h_elem = get(ENV, "WARMUP_H_ELEM", "")
-    isempty(h_elem) && return path
-    cfg = YAML.load_file(path)
-    cfg["h_elem"] = parse(Int, h_elem)
-    out = joinpath(outdir, "atmos_warmup_h$(h_elem).yml")
-    YAML.write_file(out, cfg)
-    return out
-end
-
-"""
     warmup_config(outdir)
 
 Load `configs/cmip_warmup.yml` as a coupler config dict, with relative paths resolved and
@@ -66,7 +50,11 @@ function warmup_config(outdir)
         v = get(cfg, key, nothing)
         v isa AbstractString && !isabspath(v) && (cfg[key] = joinpath(repo_dir(), v))
     end
-    cfg["atmos_config_file"] = small_gpu_atmos_config(cfg["atmos_config_file"], outdir)
+    # `get_atmos_config_dict` merges the coupler config over the atmosphere config, so an
+    # override set here wins without rewriting the atmosphere file. `h_elem` is a runtime
+    # element count, not a type parameter, so a smaller one caches what production needs.
+    h_elem = get(ENV, "WARMUP_H_ELEM", "")
+    isempty(h_elem) || (cfg["h_elem"] = parse(Int, h_elem))
     tmp = joinpath(outdir, "cmip_warmup_resolved.yml")
     YAML.write_file(tmp, cfg)
     return Input.get_coupler_config_dict(tmp)

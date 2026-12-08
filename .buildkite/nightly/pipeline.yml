@@ -19,7 +19,7 @@ env:
   # UPSTREAM_PACKAGES environment variable. For example, if you pass
   # `UPSTREAM_PACKAGES="ClimaAtmos SurfaceFluxes@1.1.0", then the main branch
   # of ClimaAtmos and SurfaceFluxes v1.1.0 will be used.
-  UPSTREAM_PACKAGES: "${UPSTREAM_PACKAGES:-ClimaAtmos#tr/fun-with-numbers ClimaCore ClimaTimeSteppers Thermodynamics ClimaLand SurfaceFluxes RRTMGP CloudMicrophysics#tr/fun-with-numbers}"
+  UPSTREAM_PACKAGES: "${UPSTREAM_PACKAGES:-ClimaAtmos ClimaCore ClimaTimeSteppers Thermodynamics ClimaLand SurfaceFluxes RRTMGP CloudMicrophysics}"
   # Set DOWNSTREAM_CI to run only the flagship AMIP when testing upstream
   # changes. Any non-empty value skips the other runs and is shown as the skip
   # reason.
@@ -80,13 +80,76 @@ steps:
       #     slurm_ntasks: 1
       #     slurm_mem: 30GB
 
-      - label: "Coarse current AMIP: progedmf + 1M + integrated land"
-        key: "amip_progedmf_1m_land"
+      # Initial-condition ensemble: 4 members of the same config, run one after
+      # another so that only one GPU is in use at a time. Each step depends on
+      # the previous one; `allow_failure: true` lets the next member start even
+      # if the previous one failed. Member 0 is the unperturbed control; members
+      # 1-3 perturb T by a random relative amount of size 1e-6.
+      # See experiments/AMIP/run_perturbed_member.jl.
+      - label: "Coarse AMIP ensemble: progedmf + 1M + integrated land, member 0 (control)"
+        key: "amip_progedmf_1m_land_mem00"
         skip: "${DOWNSTREAM_CI:-}"
         command:
           - echo "--- Run simulation"
-          - "julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_coarse_progedmf_1m_land.yml --job_id amip_coarse_progedmf_1m_land"
-        artifact_paths: "output/amip_coarse_progedmf_1m_land/artifacts/*"
+          - "julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_perturbed_member.jl --config_file $CONFIG_PATH/amip_coarse_progedmf_1m_land.yml --job_id amip_coarse_progedmf_1m_land_mem00 --member 0 --ic_rel_perturbation 1e-6"
+        artifact_paths: "output/amip_coarse_progedmf_1m_land_mem00/artifacts/*"
+        timeout_in_minutes: 900
+        env:
+          CLIMACOMMS_DEVICE: "CUDA"
+        agents:
+          slurm_gpus_per_task: 1
+          slurm_cpus_per_task: 4
+          slurm_ntasks: 1
+          slurm_mem: 30GB
+
+      - label: "Coarse AMIP ensemble: progedmf + 1M + integrated land, member 1"
+        key: "amip_progedmf_1m_land_mem01"
+        skip: "${DOWNSTREAM_CI:-}"
+        depends_on:
+          - step: "amip_progedmf_1m_land_mem00"
+            allow_failure: true
+        command:
+          - echo "--- Run simulation"
+          - "julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_perturbed_member.jl --config_file $CONFIG_PATH/amip_coarse_progedmf_1m_land.yml --job_id amip_coarse_progedmf_1m_land_mem01 --member 1 --ic_rel_perturbation 1e-6"
+        artifact_paths: "output/amip_coarse_progedmf_1m_land_mem01/artifacts/*"
+        timeout_in_minutes: 900
+        env:
+          CLIMACOMMS_DEVICE: "CUDA"
+        agents:
+          slurm_gpus_per_task: 1
+          slurm_cpus_per_task: 4
+          slurm_ntasks: 1
+          slurm_mem: 30GB
+
+      - label: "Coarse AMIP ensemble: progedmf + 1M + integrated land, member 2"
+        key: "amip_progedmf_1m_land_mem02"
+        skip: "${DOWNSTREAM_CI:-}"
+        depends_on:
+          - step: "amip_progedmf_1m_land_mem01"
+            allow_failure: true
+        command:
+          - echo "--- Run simulation"
+          - "julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_perturbed_member.jl --config_file $CONFIG_PATH/amip_coarse_progedmf_1m_land.yml --job_id amip_coarse_progedmf_1m_land_mem02 --member 2 --ic_rel_perturbation 1e-6"
+        artifact_paths: "output/amip_coarse_progedmf_1m_land_mem02/artifacts/*"
+        timeout_in_minutes: 900
+        env:
+          CLIMACOMMS_DEVICE: "CUDA"
+        agents:
+          slurm_gpus_per_task: 1
+          slurm_cpus_per_task: 4
+          slurm_ntasks: 1
+          slurm_mem: 30GB
+
+      - label: "Coarse AMIP ensemble: progedmf + 1M + integrated land, member 3"
+        key: "amip_progedmf_1m_land_mem03"
+        skip: "${DOWNSTREAM_CI:-}"
+        depends_on:
+          - step: "amip_progedmf_1m_land_mem02"
+            allow_failure: true
+        command:
+          - echo "--- Run simulation"
+          - "julia --threads=3 --color=yes --project=experiments/AMIP/ experiments/AMIP/run_perturbed_member.jl --config_file $CONFIG_PATH/amip_coarse_progedmf_1m_land.yml --job_id amip_coarse_progedmf_1m_land_mem03 --member 3 --ic_rel_perturbation 1e-6"
+        artifact_paths: "output/amip_coarse_progedmf_1m_land_mem03/artifacts/*"
         timeout_in_minutes: 900
         env:
           CLIMACOMMS_DEVICE: "CUDA"

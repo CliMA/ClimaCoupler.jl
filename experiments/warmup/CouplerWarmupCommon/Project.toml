@@ -15,6 +15,6 @@ Thermodynamics = "b60c26fb-14c3-4610-9d3e-2d17fe7ff00c"
 
 [compat]
 CairoMakie = "0.15"
-GeoMakie = "0.7"
-Makie = "0.24 - 0.24.15"
+GeoMakie = "0.7.18"
+Makie = "0.24"
 Poppler_jll = "24"

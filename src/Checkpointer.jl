@@ -899,6 +899,13 @@ function get_cache_ignore(::Interfacer.AbstractAtmosSimulation)
         :src,        # source-function workspace (includes sfc_source)
         :lon,        # "required but unused" per RRTMGP source comment
         :aero_size,  # partially filled; unused size slots remain undef
+        # RRTMGP 1.2 McICA cloud masks and g-point group workspaces. The masks are
+        # resampled on every radiation solve (and, on GPUs with `ngpt_groups > 1`,
+        # are sampled into the group workspace instead, leaving these `undef`). The
+        # group workspaces are per-solve scratch. Neither is restart state.
+        :mask_lw,    # McICA cloud mask (longwave)
+        :mask_sw,    # McICA cloud mask (shortwave)
+        :gpt_groups, # per-solve g-point group workspaces
     ])
 end
 

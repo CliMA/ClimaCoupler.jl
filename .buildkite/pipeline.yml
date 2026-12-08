@@ -58,7 +58,15 @@ steps:
       # parameters, so a drifted config invalidates the whole cache.
       - echo "--- Check the warmup configs and package versions against production"
       - "julia -O0 --project=experiments/CMIP/ experiments/warmup/check_config_drift.jl"
-      - "julia -O0 --project=experiments/CMIP/ experiments/warmup/check_version_drift.jl"
+      # `UPSTREAM_PACKAGES` deliberately moves the CMIP environment off the registered
+      # versions, which the warmup environment does not follow, so the version check
+      # would fail by design. The config check still holds: configs do not change here.
+      - |
+        if [ -n "$${UPSTREAM_PACKAGES:-}" ]; then
+          echo "Skipping the version drift check: UPSTREAM_PACKAGES moves the CMIP environment on purpose"
+        else
+          julia -O0 --project=experiments/CMIP/ experiments/warmup/check_version_drift.jl
+        fi
 
       - echo "--- Instantiate test env"
       - "julia -O0 --project=test/ -e 'using Pkg; Pkg.develop(path=\".\")'"

@@ -180,6 +180,16 @@ end
     config_dict["walltime_debug"] = true
     @test Input.get_coupler_args(config_dict).walltime_debug == true
     delete!(config_dict, "walltime_debug") # undo
+
+    # land_toml defaults to empty and resolves paths like coupler_toml
+    @test args.land_toml == String[]
+    mktempdir() do dir
+        land_file = joinpath(dir, "land.toml")
+        write(land_file, "[canopy_emissivity]\nvalue = 0.99\ntype = \"float\"\n")
+        config_dict["land_toml"] = [land_file]
+        @test Input.get_coupler_args(config_dict).land_toml == [land_file]
+        delete!(config_dict, "land_toml") # undo
+    end
 end
 
 @testset "get_diag_period" begin

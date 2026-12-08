@@ -4,6 +4,18 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### ClimaLand default parameters in coupled runs
+The bucket and integrated land models start from the ClimaLand default
+parameters and apply only the parameters set explicitly in `--coupler_toml`.
+Before, the whole coupled parameter dictionary, including the ClimaParams
+defaults, was merged over the ClimaLand defaults, so the 10 parameters that
+both packages define with different defaults took the ClimaParams values
+(for example, `snow_scalar_roughness_length` was 0.08 m instead of 0.001 m and
+`michaelis_constant` 0.005 instead of 0.7). Coupled land simulations change
+accordingly. The new option `--land_toml` takes TOML files that override
+ClimaLand parameters only; they take precedence over `--coupler_toml` for the
+land model.
+
 #### Add land runoff to the ocean
 `FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
 subsurface) over the land area each coupling step and spreads it uniformly over the ocean

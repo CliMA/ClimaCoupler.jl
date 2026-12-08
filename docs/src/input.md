@@ -27,6 +27,10 @@ multiple configuration files can be used together:
 - **Coupler config file** (`--config_file`): Main configuration file for the coupled simulation
 - **Atmos config file** (`--atmos_config_file`): Optional ClimaAtmos-specific configuration
 - **TOML parameter files** (`--coupler_toml`): One or more TOML files containing model parameters
+- **Land TOML parameter files** (`--land_toml`): One or more TOML files
+  containing ClimaLand parameters only. The land model starts from the
+  ClimaLand defaults, applies these files, and then applies the `--coupler_toml`
+  parameters that these files do not set
 
 Sometimes, the coupler config file includes options that are not defined in ClimaCoupler.jl,
 but affect only the atmosphere model. For example `output_default_diagnostics` controls
@@ -88,6 +92,7 @@ The following table lists all available command-line arguments organized by cate
 | `--print_config_dict` | Bool | `true` | `true`, `false` | Whether to print the final configuration dictionary |
 | `--mode_name` | String | `"amip"` | `cmip`, `amip`, `subseasonal`, `slabplanet`, `slabplanet_aqua`, `slabplanet_terra` | Mode of coupled simulation |
 | `--coupler_toml` | Vector{String} | `[]` | Any list of valid TOML file paths | Optional list of paths to TOML files used to overwrite default model parameters |
+| `--land_toml` | Vector{String} | `[]` | Any list of valid TOML file paths | Optional list of paths to TOML files used to overwrite ClimaLand parameters only; they take precedence over `--coupler_toml` for the land model |
 
 Note: the `mode_name` determines which Julia environment to use. Use `experiments/AMIP` for all modes except `cmip`, which requires `experiments/CMIP`. See the [Julia Environments](@ref) section in Models for details.
 

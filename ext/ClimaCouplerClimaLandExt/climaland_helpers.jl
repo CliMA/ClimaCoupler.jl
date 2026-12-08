@@ -1,4 +1,41 @@
 """
+    _merge_land_toml_dict(::Type{FT}, coupled_param_dict, land_toml = String[])
+
+Return the ClimaLand parameter dictionary for float type `FT`.
+
+The dictionary starts from the ClimaLand defaults with the `land_toml` files
+applied (`LP.create_toml_dict(FT; override_files = land_toml)`). On top of
+that, only the explicit overrides of the coupled dictionary
+(`coupled_param_dict.override_dict`, i.e. the `coupler_toml` entries) are
+applied, except keys that `land_toml` also sets. Merging the whole coupled
+dictionary instead would replace ClimaLand defaults by ClimaParams defaults
+for every parameter defined in both.
+"""
+function _merge_land_toml_dict(
+    ::Type{FT},
+    coupled_param_dict,
+    land_toml = String[],
+) where {FT}
+    land_toml_dict = LP.create_toml_dict(FT; override_files = land_toml)
+    cpl_overrides = coupled_param_dict.override_dict
+    if isnothing(cpl_overrides) || isempty(cpl_overrides)
+        return land_toml_dict
+    end
+    land_file_keys =
+        isempty(land_toml) ? Set{String}() :
+        Set{String}(keys(CP.merge_toml_files(land_toml; override = true)))
+    filtered_cpl_overrides =
+        Dict(k => v for (k, v) in cpl_overrides if !(k in land_file_keys))
+    isempty(filtered_cpl_overrides) && return land_toml_dict
+    land_overrides = land_toml_dict.override_dict
+    merged_overrides =
+        isnothing(land_overrides) ? filtered_cpl_overrides :
+        merge(land_overrides, filtered_cpl_overrides)
+    override_dict = CP.ParamDict{FT}(filtered_cpl_overrides, merged_overrides)
+    return CP.merge_override_default_values(override_dict, land_toml_dict)
+end
+
+"""
      make_land_domain(
          surface_space::CC.Spaces.SpectralElementSpace2D,
          depth::FT;

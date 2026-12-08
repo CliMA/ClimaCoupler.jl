@@ -202,3 +202,54 @@ end
         end
     end
 end
+
+@testset "_merge_land_toml_dict keeps ClimaLand defaults for FT=$FT" for FT in
+                                                                         (Float32, Float64)
+    LandExt = Base.get_extension(ClimaCoupler, :ClimaCouplerClimaLandExt)
+    land_defaults = CL.Parameters.create_toml_dict(FT)
+    value(dict, key) = dict.data[key]["value"]
+    write_toml(path, entries) = open(path, "w") do io
+        for (k, v) in entries
+            println(io, "[$k]\nvalue = $v\ntype = \"float\"\n")
+        end
+    end
+
+    # Parameters that ClimaParams and ClimaLand define with different defaults
+    cpl_defaults = CP.create_toml_dict(FT)
+    shared = [
+        k for k in keys(land_defaults.data) if haskey(cpl_defaults.data, k) &&
+            !isequal(value(land_defaults, k), value(cpl_defaults, k))
+    ]
+    @test !isempty(shared)
+    @test "canopy_emissivity" in shared && "soil_scalar_roughness_length" in shared
+
+    # Without coupler overrides, every ClimaLand default survives
+    merged = LandExt._merge_land_toml_dict(FT, cpl_defaults)
+    @test all(k -> value(merged, k) == value(land_defaults, k), shared)
+
+    mktempdir() do dir
+        # An explicit coupler override reaches the land model; the other
+        # ClimaLand defaults are kept
+        cpl_file = joinpath(dir, "coupler.toml")
+        write_toml(cpl_file, ("canopy_emissivity" => 0.95,))
+        cpl = CP.create_toml_dict(FT; override_file = cpl_file)
+        merged = LandExt._merge_land_toml_dict(FT, cpl)
+        @test FT(value(merged, "canopy_emissivity")) == FT(0.95)
+        @test all(
+            k -> value(merged, k) == value(land_defaults, k),
+            filter(!=("canopy_emissivity"), shared),
+        )
+
+        # `land_toml` takes precedence over the coupler override for its keys
+        land_file = joinpath(dir, "land.toml")
+        write_toml(
+            land_file,
+            ("canopy_emissivity" => 0.99, "soil_scalar_roughness_length" => 0.01),
+        )
+        merged = LandExt._merge_land_toml_dict(FT, cpl, [land_file])
+        @test FT(value(merged, "canopy_emissivity")) == FT(0.99)
+        @test FT(value(merged, "soil_scalar_roughness_length")) == FT(0.01)
+        @test value(merged, "michaelis_constant") ==
+              value(land_defaults, "michaelis_constant")
+    end
+end

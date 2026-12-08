@@ -69,6 +69,10 @@ function argparse_settings()
         help = "An optional list of paths to toml files used to overwrite the default model parameters."
         arg_type = Vector{String}
         default = String[]
+        "--land_toml"
+        help = "An optional list of paths to toml files used to overwrite ClimaLand parameters only (not passed to the atmosphere). These take precedence over `coupler_toml` for the land model."
+        arg_type = Vector{String}
+        default = String[]
         # Computational simulation setup information
         "--unique_seed"
         help = "Boolean flag indicating whether to set the random number seed to a unique value [`false` (default), `true`]"
@@ -502,6 +506,11 @@ function get_coupler_args(config_dict::Dict)
         isfile(file) ? file : joinpath(pkgdir(ClimaCoupler), file)
     end
     parameter_files = config_dict["coupler_toml"]
+    land_toml = String[
+        isfile(file) ? file : joinpath(pkgdir(ClimaCoupler), file) for
+        file in get(config_dict, "land_toml", String[])
+    ]
+    config_dict["land_toml"] = land_toml
 
     # Make a copy so that we don't modify the original input
     config_dict = copy(config_dict)
@@ -711,6 +720,7 @@ function get_coupler_args(config_dict::Dict)
         land_progress_interval,
         bucket_albedo_type,
         parameter_files,
+        land_toml,
         era5_initial_condition_dir,
         bucket_initial_condition,
         ocean_model,

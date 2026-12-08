@@ -5,6 +5,15 @@ albedo_model: "CouplerAlbedo"
 strict_params: false
 mode_name: "subseasonal"
 
+horizontal_discretization: "DG"
+dg_equation_form: "fddg"
+dg_volume_flux: "kg_kpep"
+dg_interface_flux: "lmars"
+dg_lmars_floor: 0.05
+dg_fddg_vertical: "full_flux"
+dg_tracer_penalty: "advective" # unused with lmars: tracers are upwinded by the LMARS mass flux
+hyperdiff: ~
+
 # derecho machine data paths
 coupler_output_dir: "/scratch/asridhar/weatherbench_lmars"
 initial_condition: "WeatherModel"
@@ -23,7 +32,7 @@ topography_damping_factor: 1.0
 
 ### Microphysics: 0M ###
 microphysics_model: "0M"
-atmos_config_file: "config/atmos_configs/climaatmos_edonly.yml"
+atmos_config_file: "config/atmos_configs/climaatmos_progedmf.yml"
 coupler_toml: ["toml/amip_progedmf.toml"]
 dt: "30secs"
 dt_cpl: "60secs"

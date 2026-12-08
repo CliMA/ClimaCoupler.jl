@@ -2,7 +2,7 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "9b6dda70311214300730ea9c4cb35e0baf7d6602"
+project_hash = "e4f8be6bb8055323230b55c008280b0a4850b266"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -507,8 +507,9 @@ weakdeps = ["GeoMakie", "Makie"]
 
 [[deps.ClimaAtmos]]
 deps = ["Adapt", "ArgParse", "Artifacts", "ClimaComms", "ClimaCore", "ClimaDiagnostics", "ClimaInitialConditions", "ClimaInterpolations", "ClimaParams", "ClimaTimeSteppers", "ClimaUtilities", "CloudMicrophysics", "Dates", "ForwardDiff", "Insolation", "Interpolations", "JLD2", "LazyArtifacts", "LazyBroadcast", "LinearAlgebra", "Logging", "NCDatasets", "NVTX", "NullBroadcasts", "RRTMGP", "Random", "SparseMatrixColorings", "StaticArrays", "Statistics", "SurfaceFluxes", "Thermodynamics", "UnrolledUtilities", "YAML"]
-git-tree-sha1 = "f2969c9bc0eb1828f6d7495eece79644d882dc16"
-registries = "General"
+git-tree-sha1 = "26b9c6e09fd4d1a4dc4cad204ab18f08caaa644f"
+repo-rev = "as/dg-api3"
+repo-url = "https://github.com/CliMA/ClimaAtmos.jl.git"
 uuid = "b2c96348-7fb7-4fe0-8da9-78d88439e717"
 version = "0.43.2"
 

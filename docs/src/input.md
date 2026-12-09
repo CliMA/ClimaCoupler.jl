@@ -32,11 +32,9 @@ All components share one set of parameters, built in layers where later layers t
 precedence:
 
 1. ClimaParams defaults
-2. ClimaLand's `toml/default_parameters.toml`, when the land model is ClimaLand
-3. The files listed under the `toml` key of the atmosphere config file
-4. The `coupler_toml` files, in the order given
-
-Setup warns when layer 3 overrides a value from layer 2.
+2. Component defaults: ClimaAtmos's `toml/default_parameters.toml` and, when the land model
+   is ClimaLand, ClimaLand's `toml/default_parameters.toml` (duplicates between them error)
+3. The `coupler_toml` files, in the order given
 
 Sometimes, the coupler config file includes options that are not defined in ClimaCoupler.jl,
 but affect only the atmosphere model. For example `output_default_diagnostics` controls
@@ -56,10 +54,8 @@ parameterizations to use, ClimaCoupler also accepts optional TOML files of param
 If a TOML file is provided, the default parameter values will be overwritten by the values
 specified in the TOML. If no TOML file is provided, default parameter values will be used.
 
-Since ClimaCoupler accepts coupler config files _and_ atmosphere config files, we may encounter
-a case where a TOML file is specified in both config files. In this case, the coupler TOML
-file takes highest priority; only if there is no coupler TOML will the atmosphere-specific
-TOML be used.
+Parameter overrides for coupled runs must be passed via `coupler_toml`; setting `toml` in
+an atmosphere config file is not supported.
 
 ### Command-Line Input (CLI) Arguments
 

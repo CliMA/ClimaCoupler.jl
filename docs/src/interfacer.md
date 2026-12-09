@@ -217,9 +217,9 @@ method is only defined when the ClimaCouplerClimaAtmosExt extension is loaded, a
 the default configuration dictionary for ClimaAtmos. If `ClimaAtmos.jl` is not loaded, users
 must define this function themselves.
 
-- `atmos_parameter_files(config_dict)`:
-Return the atmosphere parameter files listed in `config_dict`. The default method is only
-defined when the ClimaCouplerClimaAtmosExt extension is loaded.
+- `default_parameter_files(::Val{model_type})`:
+Return the default parameter TOML files for a component model. Defaults to `String[]`;
+component extensions specialize this for models with bundled default parameter files.
 
 ### AbstractAtmosSimulation - required functions to run with the ClimaLandSimulation
 

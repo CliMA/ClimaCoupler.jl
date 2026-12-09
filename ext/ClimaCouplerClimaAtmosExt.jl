@@ -718,7 +718,6 @@ function get_atmos_config_dict(
     coupler_config["domain_type"] == "column" && (atmos_config["config"] = "column")
 
     FT = atmos_config["FLOAT_TYPE"] == "Float64" ? Float64 : Float32
-    toml_dict = coupled_param_dict
 
     # Specify atmos output directory to be inside the coupler output directory.
     atmos_config["output_dir_style"] = "RemovePreexisting"
@@ -742,12 +741,12 @@ function get_atmos_config_dict(
     job_id = atmos_config["job_id"]
     config = CA.override_default_config(atmos_config)
 
-    TD = typeof(toml_dict)
+    TD = typeof(coupled_param_dict)
     PA = typeof(config)
     C = typeof(comms_ctx)
     CF = typeof(config_files)
     return CA.AtmosConfig{FT, TD, PA, C, CF}(
-        toml_dict,
+        coupled_param_dict,
         config,
         comms_ctx,
         config_files,
@@ -763,13 +762,11 @@ Returns the default configuration dictionary for the ClimaAtmos model.
 Input.atmos_default_config_dict() = CA.default_config_dict()
 
 """
-    Input.atmos_parameter_files(config_dict)
+    Interfacer.default_parameter_files(::Val{:climaatmos})
 
-Returns the atmosphere parameter files under the `toml` key of `config_dict`. Files not
-found as given are looked up in ClimaAtmos.
+Return the ClimaAtmos default parameter file.
 """
-Input.atmos_parameter_files(config_dict) =
-    map(file -> isfile(file) ? file : joinpath(pkgdir(CA), file), config_dict["toml"])
+Interfacer.default_parameter_files(::Val{:climaatmos}) = [CAP.DEFAULT_PARAMS_FILEPATH]
 
 """
     get_thermo_params(sim::ClimaAtmosSimulation)

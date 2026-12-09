@@ -4,6 +4,13 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Seawater saturation specific humidity over ocean
+The surface specific humidity over ocean (`:coare3` roughness) surfaces is 0.98 of the
+saturation specific humidity over liquid water, for the lowering of the saturation vapor
+pressure by sea salt (Raoult's law), as in the ClimaOcean OMIP configuration. It uses the
+saturation vapor pressure over liquid water below 0 °C too. The latent heat flux over ocean is
+lower for the same atmospheric and surface state.
+
 #### Add land runoff to the ocean
 `FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
 subsurface) over the land area each coupling step and spreads it uniformly over the ocean

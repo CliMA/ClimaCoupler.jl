@@ -98,7 +98,8 @@ residual is what ClimaSeaIce turns into spurious surface melt when it does not.
 """
 function flux_balance_residual(c::Column, fluxes)
     Tₛ = fluxes.T_sfc_new
-    Jᵃ = σ * c.ϵ * Tₛ^4 - (1 - c.α) * c.SW_d - c.ϵ * c.LW_d + fluxes.F_sh + fluxes.F_lh
+    F_turb = fluxes.F_sh + TD.Parameters.LH_s0(thermo_params) * fluxes.F_turb_moisture
+    Jᵃ = σ * c.ϵ * Tₛ^4 - (1 - c.α) * c.SW_d - c.ϵ * c.LW_d + F_turb
     return Jᵃ + (Tₛ - c.T_i) / c.R
 end
 

@@ -982,9 +982,8 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     Interfacer.remap!(sim.remapping.scratch_field_oc3, csf.F_runoff, sim.remapping) # runoff
     remapped_runoff = OC.interior(sim.remapping.scratch_field_oc3, :, :, 1)
 
-    # Rain and runoff drain through ice while snow can accumulate there
-    freshwater_flux =
-        remapped_P_liq .+ (1.0 .- ice_concentration) .* remapped_P_snow .+ remapped_runoff
+    # All rain and snow, including what falls on sea ice, and runoff
+    freshwater_flux = remapped_P_liq .+ remapped_P_snow .+ remapped_runoff
 
     # Note the negative sign here to account for the sign change from precipitation to salinity flux
     OC.interior(oc_flux_S, :, :, 1) .-=
@@ -998,7 +997,7 @@ end
 
 Exchange-grid form of the radiative and freshwater part of
 [`FieldExchanger.update_sim!`](@ref): gather the downwelling radiation,
-precipitation, and runoff onto the polygons, weight radiation and snow by the
+precipitation, and runoff onto the polygons, weight the radiation by the
 open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto the
 tracer flux BCs.
 Only wet polygons exist, so dry cells receive exactly nothing. Assumes the 
@@ -1053,10 +1052,10 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     runoff = fs.scratch2
     gather_nodes_to_polys!(runoff, eg, se_nodal_vec(csf.F_runoff))
 
-    # Rain and runoff drain through ice while snow can accumulate there. Note the
+    # All rain and snow, including what falls on sea ice, and runoff. Note the
     # negative sign below to account for the sign change from precipitation to
     # salinity flux.
-    @. fs.scratch1 = (fs.P_liq + (1 - fs.sic) * fs.P_snow + runoff) / ρ_ref
+    @. fs.scratch1 = (fs.P_liq + fs.P_snow + runoff) / ρ_ref
     precip_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(precip_cells, eg, fs.scratch1)
     mirror_fold_partners!(precip_cells, grid)

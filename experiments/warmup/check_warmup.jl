@@ -3,7 +3,9 @@
 #     julia --project=experiments/warmup experiments/warmup/check_warmup.jl
 #
 # Exits non-zero on failures `Pkg.precompile()` does not report: a workload that threw, a
-# failed link (an image over ~2 GiB leaves a stale one behind) or an image below `MIN_MIB`.
+# failed link (an oversized image leaves a stale one behind) or an image below `MIN_MIB`.
+
+using TOML
 
 const PACKAGES = [
     "AtmosWarmupSetup",
@@ -40,20 +42,22 @@ function image_path(pkg)
 end
 
 """
-    source_mtime(pkg)
+    is_usable(pkg)
 
-Return the latest modification time across the sources of `pkg` and the warmup configs.
+Whether Julia would load `pkg` from its image instead of recompiling it.
+
+This asks Julia rather than comparing modification times. `include_dependency` tracks
+file *contents*, so rewriting a file without changing it -- a rebase, a checkout --
+leaves the image valid, and an mtime comparison would report a false stale and send
+someone into a needless rebuild. It also covers dependencies an mtime walk misses,
+such as the parameter files `depend_on_config` registers.
 """
-function source_mtime(pkg)
-    here = @__DIR__
-    srcs = String[]
-    pkgdir = joinpath(here, pkg)
-    isdir(pkgdir) && for (root, _, files) in walkdir(pkgdir)
-        append!(srcs, joinpath(root, f) for f in files if endswith(f, ".jl"))
-    end
-    cfgdir = joinpath(here, "configs")
-    isdir(cfgdir) && append!(srcs, readdir(cfgdir; join = true))
-    isempty(srcs) ? 0.0 : maximum(mtime, srcs)
+function is_usable(pkg)
+    project = joinpath(@__DIR__, pkg, "Project.toml")
+    isfile(project) || return false
+    uuid = get(TOML.parsefile(project), "uuid", nothing)
+    uuid === nothing && return false
+    return Base.isprecompiled(Base.PkgId(Base.UUID(uuid), pkg))
 end
 
 failures = String[]
@@ -70,7 +74,7 @@ for pkg in PACKAGES
     end
     mib = round(filesize(so) / 2^20, digits = 0)
     # A stale image means the link failed after the workload ran: the old image survives.
-    fresh = mtime(so) >= source_mtime(pkg)
+    fresh = is_usable(pkg)
     floor_mib = get(MIN_MIB, pkg, 0)
     big_enough = mib >= floor_mib
     println(
@@ -79,8 +83,7 @@ for pkg in PACKAGES
         rpad(fresh ? "yes" : "STALE", 8),
         status,
     )
-    fresh ||
-        push!(failures, "$pkg: image older than its sources/configs -- link likely failed")
+    fresh || push!(failures, "$pkg: Julia would recompile this -- the link likely failed")
     big_enough || push!(
         failures,
         "$pkg: image is $(Int(mib)) MiB, under the $(floor_mib) MiB floor -- the workload " *

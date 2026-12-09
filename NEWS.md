@@ -51,6 +51,15 @@ follows rather than summing them.
 The `liquid_precipitation` and `snow_precipitation` that `ClimaAtmosSimulation` passes to the surfaces
 are the mean over the atmosphere steps taken in one coupling step, not just the last value.
 
+#### Component parameter defaults (behavior change)
+All components now share one set of parameters: ClimaParams defaults, then ClimaAtmos
+and ClimaLand defaults (overlapping names error), then `coupler_toml`.
+- Land: ClimaLand's default parameters now take precedence over ClimaParams defaults, which
+  changes land physics.
+- Atmosphere: ClimaAtmos's `toml/default_parameters.toml` is now included in the shared
+  defaults. Setting `toml` in an atmosphere config file is
+  no longer supported; use `coupler_toml` instead.
+
 #### Use `update_constrain_state_every: "step"` for 0M ProgEDMF
 `config/atmos_configs/climaatmos_progedmf.yml` sets `update_constrain_state_every: "step"` (the previous
 ClimaAtmos default). With `"stage"` (the default since CliMA/ClimaAtmos.jl#4968), coupled 1° 0M ProgEDMF

@@ -298,6 +298,17 @@ function push_ready_accumulators!(
 end
 
 """
+    seawater_saturation_specific_humidity(thermo_params, T_sfc, ρ_sfc)
+
+Saturation specific humidity [kg/kg] over seawater of temperature `T_sfc` [K] under air of
+density `ρ_sfc` [kg/m³]: 0.98 of the value over liquid water, for the lowering of the
+saturation vapor pressure by sea salt (Raoult's law).
+"""
+@inline seawater_saturation_specific_humidity(thermo_params, T_sfc, ρ_sfc) =
+    eltype(thermo_params)(0.98) *
+    TD.q_vap_saturation(thermo_params, T_sfc, ρ_sfc, TD.Liquid())
+
+"""
     get_surface_fluxes(surface_fluxes_params, u_int, T_int, ..., config,
                        update_T_sfc_cb, update_q_vap_sfc;
                        roughness_inputs, scheme, solver_opts, flux_specs)
@@ -480,7 +491,13 @@ NVTX.@annotate function compute_surface_fluxes!(
         0, # q_ice
     )
 
-    csf.scalar_temp2 .= TD.q_vap_saturation.(thermo_params, T_sfc, ρ_sfc, 0, 0)
+    # Ocean (`:coare3`) surfaces are seawater.
+    if Interfacer.get_field(sim, Val(:roughness_model)) === :coare3
+        csf.scalar_temp2 .=
+            seawater_saturation_specific_humidity.(thermo_params, T_sfc, ρ_sfc)
+    else
+        csf.scalar_temp2 .= TD.q_vap_saturation.(thermo_params, T_sfc, ρ_sfc, 0, 0)
+    end
     q_sfc = csf.scalar_temp2
 
     # Set SurfaceFluxConfig containing models for roughness and gustiness

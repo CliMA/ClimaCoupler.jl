@@ -61,6 +61,32 @@ function warmup_config(outdir)
 end
 
 """
+    depend_on_config(names...)
+
+`include_dependency` each named config in `configs/` and every parameter file it
+references, so editing either rebuilds the image.
+
+The parameter files matter because ClimaAtmos puts parameter values in types to cut
+register pressure (ClimaAtmos #4879, #4947, released in 0.43.0). A value edited in a
+`toml/*.toml` therefore changes the cached code, but the config path is unchanged, so
+`check_config_drift.jl` still reports a match. Without this, that edit would leave every
+image stale with no rebuild and no warning.
+"""
+function depend_on_config(names...)
+    for name in names
+        path = config_path(name)
+        include_dependency(path)
+        cfg = YAML.load_file(path)
+        for key in ("toml", "coupler_toml")
+            for file in get(cfg, key, String[])
+                file isa AbstractString || continue
+                include_dependency(isabspath(file) ? file : joinpath(repo_dir(), file))
+            end
+        end
+    end
+end
+
+"""
     write_report(path, status; h_elem_override = "")
 
 Write the workload `status`, any `h_elem_override` and the device to `path`. Never throws.

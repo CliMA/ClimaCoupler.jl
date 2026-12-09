@@ -27,8 +27,7 @@ using PrecompileTools
 include(joinpath(@__DIR__, "..", "..", "warmup_utils.jl"))
 
 # Rebuild the image when a config it reads changes, not only when the source does.
-include_dependency(config_path("cmip_warmup.yml"))
-include_dependency(config_path("atmos_warmup.yml"))
+depend_on_config("cmip_warmup.yml", "atmos_warmup.yml")
 
 @setup_workload begin
     @compile_workload begin

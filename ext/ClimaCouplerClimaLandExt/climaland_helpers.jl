@@ -167,3 +167,11 @@ function _coupler_set_ic!(Y, p, t, model::CL.LandModel, T_sfc, surface_elevation
     p.T_sfc .= Y.canopy.energy.T
     p.ϵ_sfc .= 1
 end
+
+"""
+    Interfacer.default_parameter_files(::Union{Val{:bucket}, Val{:integrated}})
+
+Return the ClimaLand default parameter file.
+"""
+Interfacer.default_parameter_files(::Union{Val{:bucket}, Val{:integrated}}) =
+    [LP.DEFAULT_PARAMS_FILEPATH]

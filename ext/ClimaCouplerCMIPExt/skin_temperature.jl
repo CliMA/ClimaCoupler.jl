@@ -18,9 +18,10 @@ import Thermodynamics as TD
     surface_turbulent_energy_flux(ζ, param_set, thermo_params, inputs, scheme,
                                   u_star, z0m, z0s, T_sfc)
 
-Total upward turbulent energy flux `F_sh + F_lh` at a trial surface temperature
-`T_sfc`, with surface density and saturation specific humidity evaluated
-consistently at `T_sfc`, and scaled by that surface density.
+Total upward turbulent energy flux `F_sh + L_s Jᵛ` of the ice surface at a trial surface
+temperature `T_sfc`, where `Jᵛ` is the sublimation and `L_s` the latent heat of sublimation,
+with surface density and saturation specific humidity evaluated consistently at `T_sfc`,
+and scaled by that surface density.
 """
 function surface_turbulent_energy_flux(
     ζ,
@@ -57,18 +58,8 @@ function surface_turbulent_energy_flux(
         ρ_sfc,
         scheme,
     )
-    F_lh = SF.latent_heat_flux(
-        param_set,
-        ζ,
-        u_star,
-        inputs,
-        z0m,
-        z0s,
-        q_vap_sfc,
-        ρ_sfc,
-        scheme,
-    )
-    return F_sh + F_lh
+    Jᵛ = SF.evaporation(param_set, ζ, u_star, inputs, z0m, z0s, q_vap_sfc, ρ_sfc, scheme)
+    return F_sh + TD.Parameters.LH_s0(thermo_params) * Jᵛ
 end
 
 """
@@ -79,8 +70,8 @@ a fully-linearized (Newton) step of the skin balance Jᵃ(Tₛ) + (Tₛ - Tᵢ)/
 
     Tₛⁿ⁺¹ = (Tᵢ - R · (Jᵃ - Λ Tₛⁿ)) / (1 + R Λ),    Λ = 4σϵTₛⁿ³ + ∂F_turb/∂Tₛ
 
-where Jᵃ = σϵTₛⁿ⁴ - (1-α)SW↓ - ϵLW↓ + F_sh + F_lh  (positive upward) and
-F_turb = F_sh + F_lh. 
+where Jᵃ = σϵTₛⁿ⁴ - (1-α)SW↓ - ϵLW↓ + F_turb  (positive upward) and
+F_turb = F_sh + L_s Jᵛ.
 
 Single iteration update is safeguarded by
 ±ΔT_iter_max, and the result is capped at the melting
@@ -131,7 +122,7 @@ function update_T_sfc(R, T_i, σ, ϵ, SW_d, LW_d, α_albedo, T_melt)
         )
         dF_turb_dT = max((F_turb_δ - F_turb) / δT, zero(FT))
 
-        # Net upward flux: Jᵃ = σϵT⁴ - (1-α)SW↓ - ϵLW↓ + F_sh + F_lh
+        # Net upward flux: Jᵃ = σϵT⁴ - (1-α)SW↓ - ϵLW↓ + F_sh + L_s Jᵛ
         J_a = σ * ϵ * T_sfc_n^4 - (1 - α_albedo) * SW_d - ϵ * LW_d + F_turb
 
         # Newton step on Jᵃ(T) + (T - Tᵢ)/R = 0 with

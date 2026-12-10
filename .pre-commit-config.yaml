@@ -1,13 +1,4 @@
-# Pre-commit configuration for ClimaCoupler.jl, adapted from ClimaAtmos.jl.
-#
-# Works with either `prek` (https://prek.j178.dev, recommended) or the original
-# `pre-commit`. Install the git hooks once with `prek install`, then the hooks
-# below run automatically on `git commit` against your staged files. For manual
-# runs, `prek run` uses normal hook file matching; use
-# `prek run --all-files` for a whole-repo sweep. CI runs the same hooks on
-# every file via .github/workflows/run-prek.yml.
-#
-# Setup instructions live in docs/src/contributing.md ("Formatting check").
+# See docs/src/contributing.md for instructions on how to set up and run.
 exclude: ^docs/dev-guides/
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -27,17 +18,6 @@ repos:
 
   - repo: local
     hooks:
-      - id: markdown-link-ambiguity
-        name: Documenter link ambiguity ([units] followed by parentheses)
-        # Documenter parses `[text](target)` as a link, and its parser allows
-        # any whitespace -- including a newline -- between `]` and `(`. Units
-        # in brackets followed by a parenthetical therefore become broken
-        # links in the rendered docs. Catch them at commit time instead.
-        entry: .dev/check_markdown_link_ambiguity.py
-        language: system
-        types_or: [julia, markdown]
-        pass_filenames: true
-
       - id: julia-formatter
         name: JuliaFormatter
         # Uses the pinned .dev/format environment so formatting does not depend

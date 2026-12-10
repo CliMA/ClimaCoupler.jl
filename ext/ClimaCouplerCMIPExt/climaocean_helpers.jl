@@ -347,7 +347,7 @@ function Checkpointer.restart_model_state!(
 end
 
 """
-    Checkpointer.restart_model_cache!(sim, input_file)
+    Checkpointer.restart_model_cache!(sim, input_file, comms_ctx)
 
 No-op for Oceananigans-backed simulations. All necessary state is restored via
 `restart_model_state!`; there is no separate cache to restore.
@@ -355,6 +355,7 @@ No-op for Oceananigans-backed simulations. All necessary state is restored via
 function Checkpointer.restart_model_cache!(
     sim::Union{OceananigansSimulation, ClimaSeaIceSimulation},
     input_file,
+    comms_ctx,
 )
     @warn "$(nameof(sim)) does not support restoring the model cache from a checkpoint. " *
           "The simulation cache will not be restored."

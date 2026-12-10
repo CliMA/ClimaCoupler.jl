@@ -152,12 +152,14 @@ prognostic state as a `ClimaCore.FieldVector`. The default
 `checkpoint_model_state` and `restart_model_state!` implementations will handle
 HDF5 I/O via `ClimaCore.InputOutput` automatically. This path is intended for
 models whose prognostic state is a `ClimaCore.FieldVector`; models that do not
-use ClimaCore should use Path B instead.
+use ClimaCore should use Path B instead. To checkpoint the cache too, extend
+`get_model_cache` to return it and `get_cache_ignore` to name the cache fields
+that are not saved (see the `CacheIterator` section below).
 
 ```
 Checkpointer.get_model_prog_state
 Checkpointer.get_model_cache
-Checkpointer.restore_cache!
+Checkpointer.get_cache_ignore
 ```
 
 **Path B (custom checkpoint format):** override `checkpoint_model_state` and
@@ -172,16 +174,18 @@ Checkpointer.restart_model_state!
 Checkpointer.restart_model_cache!    # optional; warn or no-op if cache restore is not supported
 ```
 
-`ClimaCoupler` moves objects to the CPU with `Adapt(Array, x)`. `Adapt`
-traverses the object recursively, and proper `Adapt` methods have to be defined
-for every object involved in the chain. The easiest way to do this is using the
-`Adapt.@adapt_structure` macro, which defines a recursive Adapt for the given
-object.
+`ClimaCoupler` moves the objects of the cache to the CPU with `Adapt(Array, x)`,
+one object at a time. The objects are found by the `CacheIterator` described
+below.
 
-Types to watch for:
-- `MPI` related objects (e.g., `MPICommsContext`)
+The `CacheIterator` stops at objects of these types, which are never saved:
+- `ClimaComms` contexts and devices (e.g., `MPICommsContext`)
 - `TimeVaryingInputs` (because they contain `NCDatasets`, which contain pointers
   to files)
+- `ClimaCore` spaces and grids
+
+Any other part of the cache that should not be saved, such as an object with
+pointers or scratch space, has to be named in `get_cache_ignore`.
 
 !!! warning "Adapt and references"
     For objects that contain multiple fields referencing the same object, using

@@ -63,15 +63,12 @@ function BucketSimulation(
     albedo_type::String = "map_static",
     bucket_initial_condition::String = "",
     era5_albedo_file_path::Union{Nothing, String} = nothing,
-    coupled_param_dict = CP.create_toml_dict(FT),
+    coupled_param_dict = LP.create_toml_dict(FT),
     gustiness::FT = FT(1),
     dt_drivers::ITime = ITime(3600),
     extra_kwargs...,
 ) where {FT, TT <: Union{Float64, ITime}}
-    # Get default land parameters from ClimaLand.LandParameters
-    land_toml_dict = LP.create_toml_dict(FT)
-    # Override land parameters with coupled parameters
-    toml_dict = CP.merge_override_default_values(coupled_param_dict, land_toml_dict)
+    toml_dict = coupled_param_dict
 
     # Note that this does not take into account topography of the surface, which is OK for this land model.
     # But it must be taken into account when computing surface fluxes, for Δz.
@@ -174,24 +171,26 @@ function BucketSimulation(
             reduction_period = land_diagnostics_period,
             reduction_type = land_diagnostics_reduction,
             dt = float(dt),
+            date_last = start_date + Dates.Second(float(tspan[1])),
         )
     else
         diagnostics = nothing
+        output_writer = nothing
     end
 
-    stop_date = start_date + Dates.Second(float(tspan[2]))
-    # Convert start_date and stop_date to ITime if using ITime
+    # `tspan` can start at a non-zero time when restarting, so start the land model there
     if dt isa ITime
-        start_date = tspan[1]
-        stop_date = tspan[2]
+        t0, tf, Δt = tspan..., dt
+    else
+        t0, tf, Δt = promote(ITime.((tspan..., dt); epoch = start_date)...)
     end
 
     # Choose the timestepping algorithm
     timestepper = CTS.ExplicitAlgorithm(CTS.RK4())
     simulation = CL.Simulations.LandSimulation(
-        start_date,
-        stop_date,
-        dt,
+        t0,
+        tf,
+        Δt,
         model;
         outdir = output_dir,
         set_ic!,
@@ -565,7 +564,7 @@ function Checkpointer.restore_cache!(sim::BucketSimulation, new_cache)
         old_cache,
         new_cache,
         comms_ctx,
-        ignore = Set([:rc, :params, :dss_buffer_2d, :dss_buffer_3d, :graph_context]),
+        ignore = Set([:rc, :params, :dss_buffer_2d, :dss_buffer_3d]),
     )
 end
 

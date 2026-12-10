@@ -43,8 +43,8 @@ end
         atmos_h,
         initial_T,
         use_land_diagnostics::Bool = true,
-        parameter_files = [],
-        land_ic_path::Union{Nothing,String} = nothing,
+        coupled_param_dict = LP.create_toml_dict(FT),
+        era5_initial_condition_dir::Union{Nothing,String} = nothing,
         lai_source::String = "modis_monthly",
         gustiness::FT = FT(1),
         dt_drivers::ITime = ITime(3600),
@@ -62,6 +62,9 @@ update the zenith angle. The CouplerSimulation setup sets this equal to
 the callback period that the atmosphere uses to update radiation.
 
 # Arguments
+- `era5_initial_condition_dir = nothing`: Directory of ERA5 initial conditions. Unless
+  `land_spun_up_ic` is set, the land starts from the ERA5-Land state of `start_date` in it,
+  with its snow. Without it, the land starts from the atmosphere's state with no snow.
 - `lai_source::String = "modis_monthly"`: Source for leaf area index data. Options:
   - `"modis_monthly"`: Time-varying LAI from full MODIS monthly data (default)
   - `"modis_monthly_climatology"`: Time-varying LAI from MODIS monthly climatology (uses PeriodicCalendar)
@@ -84,17 +87,14 @@ function ClimaLandSimulation(
     use_land_diagnostics::Bool = true,
     land_diagnostics_period::Symbol = :monthly,
     land_diagnostics_reduction::Symbol = :average,
-    coupled_param_dict = CP.create_toml_dict(FT),
-    land_ic_path::Union{Nothing, String} = nothing,
+    coupled_param_dict = LP.create_toml_dict(FT),
+    era5_initial_condition_dir::Union{Nothing, String} = nothing,
     lai_source::String = "modis_monthly",
     gustiness::FT = FT(1),
     dt_drivers::ITime = ITime(3600),
     extra_kwargs...,
 ) where {FT, TT <: Union{Float64, ITime}}
-    # Get default land parameters from ClimaLand.LandParameters
-    land_toml_dict = LP.create_toml_dict(FT)
-    # Override land parameters with coupled parameters
-    toml_dict = CP.merge_override_default_values(coupled_param_dict, land_toml_dict)
+    toml_dict = coupled_param_dict
 
     # Note that this does not take into account topography of the surface, which is OK for this land model.
     # But it must be taken into account when computing surface fluxes, for Δz.
@@ -184,6 +184,7 @@ function ClimaLandSimulation(
             reduction_period = land_diagnostics_period,
             reduction_type = land_diagnostics_reduction,
             dt = float(dt),
+            date_last = sim_start_date,
         )
     else
         output_writer = nothing
@@ -191,7 +192,12 @@ function ClimaLandSimulation(
     end
 
     # Define functions to set initial conditions
-    if !land_spun_up_ic && !isnothing(land_ic_path)
+    if !land_spun_up_ic && !isnothing(era5_initial_condition_dir)
+        land_ic_path = Input.era5_paths(era5_initial_condition_dir, start_date).land_ic_path
+        isfile(land_ic_path) || error(
+            "No ERA5-Land initial condition at $land_ic_path. Fetch it with " *
+            "ClimaCoupler.Input.ERA5.fetch_initial_conditions(start_date; dir).",
+        )
         @info "ClimaLand: using land IC file" land_ic_path
         set_ic_land! = CL.Simulations.make_set_initial_state_from_era5land(land_ic_path)
         extrapolation_bc =
@@ -223,16 +229,17 @@ function ClimaLandSimulation(
     set_ic! =
         (Y, p, t, model) ->
             _coupler_set_ic!(Y, p, t, model, surface_T, surface_elevation, set_ic_land!)
-    # Convert start_date and stop_date to ITime if using ITime
+    # `tspan` can start at a non-zero time when restarting, so start the land model there
     if dt isa ITime
-        start_date = tspan[1]
-        sim_stop_date = tspan[2]
+        t0, tf, Δt = tspan..., dt
+    else
+        t0, tf, Δt = promote(ITime.((tspan..., dt); epoch = start_date)...)
     end
     simulation =
         @timed_log "ClimaLand: initialized LandSimulation" CL.Simulations.LandSimulation(
-            start_date,
-            sim_stop_date,
-            dt,
+            t0,
+            tf,
+            Δt,
             model;
             outdir = output_dir,
             set_ic!,
@@ -275,6 +282,23 @@ Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:water}) =
 Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:surface_temperature}) =
     sim.integrator.p.T_sfc
 Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:roughness_model}) = :constant
+"""
+    Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:runoff})
+
+Return the total (surface plus subsurface) soil runoff as a liquid water mass flux
+[kg m⁻² s⁻¹]. Only `TOPMODELRunoff` is supported. The result is stored in the land
+cache's `scratch1`, which land updates overwrite.
+"""
+function Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:runoff})
+    (; u, p) = sim.integrator
+    (; parameters, boundary_conditions) = sim.model.soil
+    ρ_liq = LP.ρ_cloud_liq(parameters.earth_param_set)
+    runoff_model = boundary_conditions.top.runoff
+    surface_runoff = CL.Soil.Runoff.get_surface_runoff(runoff_model, u, p)
+    subsurface_runoff = CL.Soil.Runoff.get_subsurface_runoff(runoff_model, u, p)
+    @. p.scratch1 = ρ_liq * (surface_runoff + subsurface_runoff)
+    return p.scratch1
+end
 
 # Update fields stored in land drivers
 function Interfacer.update_field!(sim::ClimaLandSimulation, ::Val{:diffuse_fraction}, field)

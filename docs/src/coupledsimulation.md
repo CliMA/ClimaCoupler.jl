@@ -17,7 +17,7 @@ Here we will describe the structure and internals of `CoupledSimulation`.
 | `t`                   | `Ref` of `ITime` or `Float64` | Current simulation time (Float64 seconds or `ITime`) |
 | `tspan`               | `Tuple` of `ITime` or `Float64` | Start and end times of the simulation (Float64 seconds or `ITime`) |
 | `Δt_cpl`              | `Int` or `Float64` | Coupling timestep in seconds |
-| `start_date`          | `Dates.DateTime` | Calendar date corresponding to `t = t_start` |
+| `start_date`          | `Dates.DateTime` | Calendar date corresponding to `t = 0` |
 | `dir_paths`           | `NamedTuple` of `String` | Output, checkpoint, artifacts, and per-model output directories |
 | `callbacks`           | `NamedTuple` of `TimeManager.Callback` | Scheduled callbacks triggered each coupling step (e.g. checkpointing) |
 | `conservation_checks` | `NamedTuple{(:energy,:water)}` or `nothing` | Energy and water conservation accumulators; `nothing` when disabled |
@@ -25,6 +25,18 @@ Here we will describe the structure and internals of `CoupledSimulation`.
 | `thermo_params`       | `Thermodynamics.Parameters.ThermodynamicsParameters` or `nothing` | Thermodynamic parameters shared across component models |
 | `flux_accumulators`   | `NamedTuple` of `FluxCalculator.FluxAccumulator` | Per-surface turbulent and coupler flux accumulators for slow explicit surfaces (`sim_dt > Δt_cpl`); empty otherwise |
 | `save_cache`          | `Bool` | Whether model caches are included when writing checkpoint files |
+| `schedule`            | `Interfacer.SteppingSchedule` | How the components are stepped relative to one another, and any in-flight ice/ocean step (see below) |
+
+### Stepping schedule (`cs.schedule`)
+
+| Field | Type | Description |
+|---|---|---|
+| `concurrent`   | `Bool` | Whether to step the overlapped group in its own task |
+| `overlap_slow` | `Bool` | Whether one ocean/sea ice step spans several coupling steps |
+| `in_flight`    | `Interfacer.SlowStep` or `nothing` | The running ice/ocean step: its task, and the model time it is advancing to |
+
+`concurrent` and `overlap_slow` are set from the `step_concurrently` and
+`overlap_slow_surfaces` configuration options and do not change during a run.
 
 ## Component model simulations (`cs.model_sims`)
 

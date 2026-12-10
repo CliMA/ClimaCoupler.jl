@@ -34,15 +34,18 @@ import ClimaCoupler:
     Models
 import ClimaUtilities.TimeManager: ITime, date
 import ClimaComms
+import Dates
+import NVTX
 
 ###
 ### Functions required by ClimaCoupler.jl for an AbstractAtmosSimulation
 ###
-struct ClimaAtmosSimulation{P, D, I, OW} <: Interfacer.AbstractAtmosSimulation
+struct ClimaAtmosSimulation{P, D, I, OW, PR} <: Interfacer.AbstractAtmosSimulation
     params::P
     domain::D
     integrator::I
     output_writers::OW
+    precipitation::PR
 end
 
 function hasradiation(integrator)
@@ -121,7 +124,16 @@ function ClimaAtmosSimulation(atmos_config)
         @. ᶠradiation_flux = CC.Geometry.WVector(FT(0))
     end
 
-    sim = ClimaAtmosSimulation(integrator.p.params, spaces, integrator, output_writers)
+    surface_space = CC.Spaces.level(face_space, CC.Utilities.half)
+    precipitation =
+        (; rain = CC.Fields.zeros(surface_space), snow = CC.Fields.zeros(surface_space))
+    sim = ClimaAtmosSimulation(
+        integrator.p.params,
+        spaces,
+        integrator,
+        output_writers,
+        precipitation,
+    )
 
     # DSS state to ensure we have continuous fields
     @timed_log "ClimaAtmos: zeroed fluxes and applied DSS to the state" dss_state!(sim)
@@ -261,6 +273,33 @@ function surface_snow_flux(
     return integrator.p.precomputed.surface_snow_flux
 end
 
+"""
+    Interfacer.step!(sim::ClimaAtmosSimulation, t)
+
+Step the atmosphere to the coupler time `t`, and store in `sim.precipitation` the mean
+surface rain and snow fluxes over the steps taken. `sim.precipitation` is unchanged when
+no step is taken.
+"""
+NVTX.@annotate function Interfacer.step!(
+    sim::ClimaAtmosSimulation,
+    t::Union{Float64, ITime},
+)
+    n_steps = Interfacer.n_steps_until(sim, t)
+    n_steps == 0 && return nothing
+    (; rain, snow) = sim.precipitation
+    microphysics_model = sim.integrator.p.atmos.microphysics_model
+    rain .= 0
+    snow .= 0
+    for _ in 1:n_steps
+        Interfacer.step!(sim.integrator)
+        rain .+= surface_rain_flux(microphysics_model, sim.integrator)
+        snow .+= surface_snow_flux(microphysics_model, sim.integrator)
+    end
+    rain ./= n_steps
+    snow ./= n_steps
+    return nothing
+end
+
 surface_radiation_flux(::Nothing, integrator) = eltype(integrator.u)(0)
 surface_radiation_flux(::CA.RRTMGPI.AbstractRRTMGPMode, integrator) =
     CC.Fields.level(integrator.p.radiation.ᶠradiation_flux, CC.Utilities.half)
@@ -331,7 +370,7 @@ function Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:diffuse_fraction
     return CC.Fields.array2field(diffuse_fraction, lowest_face_space)
 end
 Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:liquid_precipitation}) =
-    surface_rain_flux(sim.integrator.p.atmos.microphysics_model, sim.integrator)
+    sim.precipitation.rain
 function Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:LW_d})
     # If we don't have radiation, downwelling LW is zero
     FT = eltype(sim.integrator.u)
@@ -352,7 +391,7 @@ Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:liquid_specific_humidity}
 Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:ice_specific_humidity}) =
     CC.Fields.level(sim.integrator.p.precomputed.ᶜq_ice, 1)
 Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:snow_precipitation}) =
-    surface_snow_flux(sim.integrator.p.atmos.microphysics_model, sim.integrator)
+    sim.precipitation.snow
 function Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:SW_d})
     # If we don't have radiation, downwelling SW is zero
     FT = eltype(sim.integrator.u)
@@ -634,7 +673,7 @@ end
 ### ClimaAtmos.jl model-specific functions (not explicitly required by ClimaCoupler.jl)
 ###
 """
-    get_atmos_config_dict(coupler_config::Dict, atmos_output_dir)
+    get_atmos_config_dict(coupler_config::Dict, atmos_output_dir, coupled_param_dict, comms_ctx)
 
 Returns the specified atmospheric configuration (`atmos_config`) overwitten by arguments
 in the coupler dictionary (`coupler_config`).
@@ -646,17 +685,11 @@ Please see the documentation of `get_coupler_config_dict` for more details about
 
 This function makes the following changes to `coupler_config` when creating `atmos_config`:
 - Renaming for consistency with ClimaAtmos.jl
-- TOML parameter file selection (see details below)
 - Setting the atmos output directory to the provided `atmos_output_dir`
 - Adding extra atmosphere diagnostics
 - Manually setting the restart file suffix
 
-The TOML parameter file to use is chosen using the following priority:
-If a coupler TOML file is provided, it is used.
-Otherwise we use an atmos TOML file if it's provided.
-If neither file is provided, the default ClimaAtmos parameters are used.
-This is analogous to the logic in `get_coupler_config_dict` for selecting
-the coupler configuration TOML file.
+The atmosphere uses `coupled_param_dict` as its parameters.
 """
 function get_atmos_config_dict(
     coupler_config::Dict,
@@ -681,27 +714,10 @@ function get_atmos_config_dict(
         coupler_config["dt"]
     atmos_config["dt"] = dt_atmos
 
-    # Set up the atmosphere parameter dictionary (`toml_dict`)
-    # If we can't find the atmos TOML file at the relative path, prepend pkgdir(ClimaAtmos)
-    atmos_toml = map(atmos_config["toml"]) do file
-        isfile(file) ? file : joinpath(pkgdir(CA), file)
-    end
-    # Use atmos toml only if coupler toml is not defined
-    coupler_toml = atmos_config["coupler_toml"]
-    toml = isempty(coupler_toml) ? atmos_toml : coupler_toml
-    if !isempty(toml)
-        @info "Overwriting Atmos parameters from input TOML file(s): $toml"
-        atmos_config["toml"] = toml
-    end
-
     # If running in SCM mode, set the atmosphere space type and lat/lon
     coupler_config["domain_type"] == "column" && (atmos_config["config"] = "column")
 
-    # Override atmos parameters with coupled parameters
     FT = atmos_config["FLOAT_TYPE"] == "Float64" ? Float64 : Float32
-    override_file = CP.merge_toml_files(atmos_config["toml"], override = true)
-    atmos_toml = CP.create_toml_dict(FT; override_file)
-    toml_dict = CP.merge_override_default_values(coupled_param_dict, atmos_toml)
 
     # Specify atmos output directory to be inside the coupler output directory.
     atmos_config["output_dir_style"] = "RemovePreexisting"
@@ -725,12 +741,12 @@ function get_atmos_config_dict(
     job_id = atmos_config["job_id"]
     config = CA.override_default_config(atmos_config)
 
-    TD = typeof(toml_dict)
+    TD = typeof(coupled_param_dict)
     PA = typeof(config)
     C = typeof(comms_ctx)
     CF = typeof(config_files)
     return CA.AtmosConfig{FT, TD, PA, C, CF}(
-        toml_dict,
+        coupled_param_dict,
         config,
         comms_ctx,
         config_files,
@@ -744,6 +760,13 @@ end
 Returns the default configuration dictionary for the ClimaAtmos model.
 """
 Input.atmos_default_config_dict() = CA.default_config_dict()
+
+"""
+    Interfacer.default_parameter_files(::Val{:climaatmos})
+
+Return the ClimaAtmos default parameter file.
+"""
+Interfacer.default_parameter_files(::Val{:climaatmos}) = [CAP.DEFAULT_PARAMS_FILEPATH]
 
 """
     get_thermo_params(sim::ClimaAtmosSimulation)

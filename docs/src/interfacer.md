@@ -54,16 +54,17 @@ A function that updates the cache of the simulation with the provided
 `new_cache`. This is used for restarting the simulation.
 
 - `get_field(::AbstractComponentSimulation, ::Val{property})`:
-Default `get_field` functions are provided for `energy` and `water` fields,
-described in the table below.
-These quantities are used to track conservation, and the defaults
-return `nothing`. To check conservation throughout a simulation, these
-functions must be extended for all models being run.
+Default `get_field` functions are provided for `energy`, `water`, and `runoff` fields,
+described in the table below, and the defaults return `nothing`.
+`energy` and `water` are used to track conservation; to check conservation throughout
+a simulation, these functions must be extended for all models being run.
+`runoff` is passed from the land model to the ocean by `FieldExchanger.import_runoff!`.
 
-| Coupler name | Description                                   | Units  | Default value |
-|--------------|-----------------------------------------------|--------|---------------|
-| `energy`     | vertically integrated energy per surface area | J m⁻²  | `nothing`     |
-| `water`      | vertically integrated water per surface area  | kg m⁻² | `nothing`     |
+| Coupler name | Description                                    | Units      | Default value |
+|--------------|------------------------------------------------|------------|---------------|
+| `energy`     | vertically integrated energy per surface area  | J m⁻²      | `nothing`     |
+| `water`      | vertically integrated water per surface area   | kg m⁻²     | `nothing`     |
+| `runoff`     | water leaving the land surface, per land area  | kg m⁻² s⁻¹ | `nothing`     |
 
 - `add_coupler_fields!(coupler_field_names, ::AbstractComponentSimulation)`:
 A set of default coupler exchange fields is initialized for each coupled simulation,
@@ -155,6 +156,10 @@ own steps. The default implementation compares `t` against
 flux to a slow surface before it steps. Component models that need different
 step-boundary detection logic can override this method.
 
+- `is_overlapped(sim::AbstractComponentSimulation)`: Returns `true` for a model in
+the ocean/sea ice group stepped in its own task under `step_concurrently` and
+`overlap_slow_surfaces`. Defaults to `false`; Oceananigans and ClimaSeaIce opt in.
+
 - `progress(sim::AbstractComponentSimulation, cs)`: Print progress statistics
 from the component model simulation. This is called by a coupler callback with
 a frequency controlled by the `<component>_progress_interval` config options.
@@ -177,11 +182,11 @@ for the following properties:
 | `air_temperature`           | air temperature at the bottom cell centers of the atmosphere              | K          |
 | `height_int`                | height at the bottom cell center of the atmosphere space                  | m          |
 | `height_sfc`                | height at the bottom face of the atmosphere space                         | m          |
-| `liquid_precipitation`      | liquid precipitation at the surface                                       | kg m⁻² s⁻¹ |
+| `liquid_precipitation`      | liquid precipitation at the surface, mean over the last coupling step     | kg m⁻² s⁻¹ |
 | `SW_d`                      | downwelling shortwave radiation at the surface                            | W m⁻²      |
 | `LW_d`                      | downwelling longwave radiation at the surface                             | W m⁻²      |
 | `radiative_energy_flux_toa` | net radiative flux at the top of the atmosphere                           | W m⁻²      |
-| `snow_precipitation`        | snow precipitation at the surface                                         | kg m⁻² s⁻¹ |
+| `snow_precipitation`        | snow precipitation at the surface, mean over the last coupling step       | kg m⁻² s⁻¹ |
 | `specific_humidity`         | specific humidity at the bottom cell centers of the atmosphere            | kg kg⁻¹    |
 | `turbulent_energy_flux`     | aerodynamic turbulent surface fluxes of energy (sensible and latent heat) | W m⁻²      |
 | `turbulent_moisture_flux`   | aerodynamic turbulent surface fluxes of energy (evaporation)              | kg m⁻² s⁻¹ |
@@ -211,6 +216,10 @@ Return a dictionary of default configuration options for the atmosphere mode. Th
 method is only defined when the ClimaCouplerClimaAtmosExt extension is loaded, and returns
 the default configuration dictionary for ClimaAtmos. If `ClimaAtmos.jl` is not loaded, users
 must define this function themselves.
+
+- `default_parameter_files(::Val{model_type})`:
+Return the default parameter TOML files for a component model. Defaults to `String[]`;
+component extensions specialize this for models with bundled default parameter files.
 
 ### AbstractAtmosSimulation - required functions to run with the ClimaLandSimulation
 

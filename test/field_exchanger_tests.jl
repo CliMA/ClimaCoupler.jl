@@ -1,4 +1,4 @@
-import Test: @test, @testset
+import Test: @test, @testset, @test_throws
 import ClimaCore as CC
 import ClimaCoupler: Interfacer, FieldExchanger, FluxCalculator
 import Thermodynamics.Parameters as TDP
@@ -244,6 +244,7 @@ for FT in (Float32, Float64)
             nothing, # thermo_params
             nothing, # diags_handler
             true, # save_cache
+            Interfacer.SteppingSchedule(false, false), # schedule
             (;), # flux_accumulators
         )
 
@@ -256,6 +257,38 @@ for FT in (Float32, Float64)
         # Test that fractions updated correctly (ice and land unchanged, ocean updated)
         @test all(CC.Fields.field2array(ice_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
         @test all(CC.Fields.field2array(ocean_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
+
+        # Coupling steps after initialization update the fractions the same way
+        cs.step[] = 1
+        ocean_fraction .= FT(0)
+        FieldExchanger.update_surface_fractions!(cs)
+        @test all(CC.Fields.field2array(ice_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
+        @test all(CC.Fields.field2array(ocean_fraction)[1:(nelements ÷ 2)] .== FT(0.5))
+        @test ice_fraction .+ ocean_fraction .+ land_fraction == ones(test_space)
+
+        # Without an ocean to take the residual, the fractions sum to less
+        # than 1, which the check at initialization (`step == 0`) reports
+        cs_bad = Interfacer.CoupledSimulation{FT}(
+            nothing,
+            coupler_fields,
+            nothing,
+            (Int(0), Int(1000)),
+            Int(200),
+            Ref(Int(0)),
+            Ref(0),
+            Ref(-1),
+            (; land_sim = DummyStub((; area_fraction = land_fraction))),
+            (;),
+            (;),
+            nothing,
+            nothing,
+            true,
+            Interfacer.SteppingSchedule(false, false),
+            (;),
+        )
+        @test_throws AssertionError FieldExchanger.update_surface_fractions!(cs_bad)
+        cs_bad.step[] = 1
+        @test isnothing(FieldExchanger.update_surface_fractions!(cs_bad))
     end
 
     @testset "test align_surface_fractions! hook" begin
@@ -292,6 +325,7 @@ for FT in (Float32, Float64)
             nothing, # thermo_params
             nothing, # diags_handler
             true, # save_cache
+            Interfacer.SteppingSchedule(false, false), # schedule
             (;), # flux_accumulators
         )
 
@@ -600,6 +634,7 @@ for FT in (Float32, Float64)
             thermo_params, # thermo_params
             nothing, # diags_handler
             true, # save_cache
+            Interfacer.SteppingSchedule(false, false), # schedule
             (;), # flux_accumulators
         )
 
@@ -679,5 +714,34 @@ end
         fast_sim = CouplerFieldRecordingSurface(received, 0)
         FieldExchanger.update_model_sims!((; fast_sim), csf, (;))
         @test fast_sim.update_count == 1
+    end
+end
+
+struct RunoffLandSimulation{F} <: Interfacer.AbstractSurfaceSimulation
+    runoff::F
+end
+Interfacer.get_field(sim::RunoffLandSimulation, ::Val{:runoff}) = sim.runoff
+
+@testset "import_runoff! delivers all land runoff to the ocean" begin
+    for FT in (Float32, Float64)
+        boundary_space = CC.CommonSpaces.CubedSphereSpace(
+            FT;
+            radius = FT(6.371e6),
+            n_quad_points = 4,
+            h_elem = 4,
+        )
+        csf = Interfacer.init_coupler_fields(
+            FT,
+            [Interfacer.default_coupler_fields()..., :F_runoff],
+            boundary_space,
+        )
+        coords = CC.Fields.coordinate_field(boundary_space)
+        @. csf.land_area_fraction = (1 + sind(coords.lat)) / 2
+        runoff = @. FT(1e-5) * (1 + cosd(coords.long))
+
+        FieldExchanger.import_runoff!(csf, (; land_sim = RunoffLandSimulation(runoff)))
+
+        @test sum(runoff .* csf.land_area_fraction) ≈
+              -sum(csf.F_runoff .* (1 .- csf.land_area_fraction))
     end
 end

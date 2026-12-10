@@ -5,7 +5,8 @@ using Test
 import ArgParse
 import Dates
 import ClimaComms
-import ClimaCoupler: Input, Utilities, Interfacer
+import ClimaParams as CP
+import ClimaCoupler: Input, Utilities, Interfacer, SimCoordinator
 import ClimaCoupler
 import YAML
 
@@ -68,6 +69,8 @@ end
         "start_date" => "20000101",
         "dt_cpl" => "400secs",
         "dt" => "400secs",
+        "step_concurrently" => false,
+        "overlap_slow_surfaces" => false,
         "nh_poly" => 2,
         "h_elem" => 8,
         "checkpoint_dt" => "90days",
@@ -543,5 +546,100 @@ end
             ClimaComms.context(),
         )
         @test endswith(paths00.sst_path, "sst_processed_$(stamp00).nc")
+    end
+end
+
+@testset "build_coupled_param_dict" begin
+    mktempdir() do dir
+        comp_a = joinpath(dir, "comp_a.toml")
+        comp_b = joinpath(dir, "comp_b.toml")
+        comp_dup = joinpath(dir, "comp_dup.toml")
+        ovr_1 = joinpath(dir, "ovr_1.toml")
+        ovr_2 = joinpath(dir, "ovr_2.toml")
+
+        write(
+            comp_a,
+            """
+            [planet_radius]
+            value = 1.0e6
+            type = "float"
+
+            [comp_a_only]
+            value = 42.0
+            type = "float"
+            """,
+        )
+        write(
+            comp_b,
+            """
+            [gravitational_acceleration]
+            value = 3.71
+            type = "float"
+
+            [comp_b_only]
+            value = 7.5
+            type = "float"
+            """,
+        )
+        write(
+            comp_dup,
+            """
+            [planet_radius]
+            value = 2.0e6
+            type = "float"
+            """,
+        )
+        write(
+            ovr_1,
+            """
+            [planet_radius]
+            value = 5.0e6
+            type = "float"
+
+            [comp_b_only]
+            value = 9.0
+            type = "float"
+            """,
+        )
+        write(
+            ovr_2,
+            """
+            [comp_b_only]
+            value = 11.0
+            type = "float"
+            """,
+        )
+
+        for FT in (Float32, Float64)
+            cp_defaults = CP.create_toml_dict(FT)
+
+            # Component defaults override ClimaParams defaults and keep component-only keys
+            pd = SimCoordinator.build_coupled_param_dict(FT, [comp_a, comp_b])
+            @test pd["planet_radius"] == FT(1.0e6)
+            @test pd["planet_radius"] != cp_defaults["planet_radius"]
+            @test pd["gravitational_acceleration"] == FT(3.71)
+            @test pd["comp_a_only"] == FT(42.0)
+            @test pd["comp_b_only"] == FT(7.5)
+            # Component defaults are not tracked as user overrides
+            @test isempty(pd.override_dict)
+
+            # Overlapping keys between component default files error
+            @test_throws ErrorException SimCoordinator.build_coupled_param_dict(
+                FT,
+                [comp_a, comp_dup],
+            )
+
+            # coupler_toml overrides take precedence in order and are tracked in override_dict
+            pd_ovr = SimCoordinator.build_coupled_param_dict(
+                FT,
+                [comp_a, comp_b],
+                [ovr_1, ovr_2],
+            )
+            @test pd_ovr["planet_radius"] == FT(5.0e6)
+            @test pd_ovr["gravitational_acceleration"] == FT(3.71)
+            @test pd_ovr["comp_a_only"] == FT(42.0)
+            @test pd_ovr["comp_b_only"] == FT(11.0)
+            @test Set(keys(pd_ovr.override_dict)) == Set(["planet_radius", "comp_b_only"])
+        end
     end
 end

@@ -33,6 +33,7 @@ export CoupledSimulation,
     step!,
     sim_dt,
     will_step,
+    is_overlapped,
     set_cache!,
     remap,
     remap!,
@@ -50,6 +51,33 @@ export CoupledSimulation,
 An abstract super-type representing a simulation.
 """
 abstract type AbstractSimulation{FT} end
+
+"""
+    SlowStep
+
+An ice/ocean step running as a task, and the model time it is advancing to.
+"""
+struct SlowStep
+    task::Task
+    target::Float64
+end
+
+"""
+    SteppingSchedule(concurrent, overlap_slow)
+
+How the component models are stepped relative to one another.
+
+- `concurrent`: step the overlapped group in its own task.
+- `overlap_slow`: let one ice/ocean step span several coupling steps.
+- `in_flight`: the running `SlowStep`, or `nothing`.
+"""
+mutable struct SteppingSchedule
+    const concurrent::Bool
+    const overlap_slow::Bool
+    in_flight::Union{Nothing, SlowStep}
+    SteppingSchedule(concurrent::Bool, overlap_slow::Bool) =
+        new(concurrent, overlap_slow, nothing)
+end
 
 """
     CoupledSimulation
@@ -72,6 +100,7 @@ struct CoupledSimulation{
     TP,
     DH,
     SC <: Bool,
+    SS <: SteppingSchedule,
     NTFA <: NamedTuple,
 }
     start_date::D
@@ -88,6 +117,7 @@ struct CoupledSimulation{
     thermo_params::TP
     diags_handler::DH
     save_cache::SC
+    schedule::SS
     flux_accumulators::NTFA
 end
 
@@ -174,6 +204,14 @@ default_coupler_fields() = [
 ]
 
 """
+    slow_cache_name(name)
+
+Coupler field holding the overlapped surfaces' share of the summed coupler field
+`name`, carried across an in-flight ice/ocean step.
+"""
+slow_cache_name(name::Symbol) = Symbol(:slow_, name)
+
+"""
     init_coupler_fields(FT, coupler_field_names, boundary_space)
 
 Allocate a Field of NamedTuples on the provided boundary space to store
@@ -215,6 +253,15 @@ abstract type AbstractSurfaceSimulation <: AbstractComponentSimulation end
 abstract type AbstractSeaIceSimulation <: AbstractSurfaceSimulation end
 abstract type AbstractLandSimulation <: AbstractSurfaceSimulation end
 abstract type AbstractOceanSimulation <: AbstractSurfaceSimulation end
+
+"""
+    is_overlapped(sim)
+
+Whether `sim` is in the ocean/sea ice group, which steps in its own task under
+`step_concurrently` and across several coupling steps under
+`overlap_slow_surfaces`. Defaults to `false`.
+"""
+is_overlapped(::AbstractComponentSimulation) = false
 
 """
     AbstractImplicitFluxSimulation
@@ -292,6 +339,7 @@ get_field_error(sim, val::Val{X}) where {X} =
 # Set default values for fields that are not defined in all component models
 get_field(::AbstractComponentSimulation, ::Val{:energy}) = nothing
 get_field(::AbstractComponentSimulation, ::Val{:water}) = nothing
+get_field(::AbstractComponentSimulation, ::Val{:runoff}) = nothing
 get_field(sim::AbstractSurfaceSimulation, ::Val{:emissivity}) =
     convert(eltype(sim.integrator.u), 1.0)
 get_field(sim::AbstractSurfaceSimulation, ::Val{:height_disp}) =
@@ -409,41 +457,29 @@ function will be called and an error will be raised.
 step!(sim::AbstractComponentSimulation, t) = error("undefined step! for $(nameof(sim))")
 
 """
-    step!(sim::AbstractComponentSimulation, t::Float64)
+    n_steps_until(sim::AbstractComponentSimulation, t)
 
-Default step method for simulations using `Float64` as the time type.
-This method is suitable for simulations that use a ClimaTimeSteppers-style
-integrator, but should be extended for other models.
-
-This method computes the number of steps to take based on the difference
-between the simulation time (stored in the integrator) and the coupler time
-`t`, divided by the simulation timestep. This generically handles the cases where
-the simulation's timestep is shorter than, longer than, or equal to that of the coupler.
+Return the number of steps of `sim.integrator` from the simulation time to the
+coupler time `t`.
 """
-NVTX.@annotate function step!(sim::AbstractComponentSimulation, t::Float64)
-    model_dt = Float64(sim.integrator.dt)
-    # `round(Int, ...)` tolerates floating point drift less than `model_dt / 2`
-    n_steps = round(Int, (t - Float64(sim.integrator.t)) / model_dt)
-    for _ in 1:n_steps
-        step!(sim.integrator)
-    end
+function n_steps_until(sim::AbstractComponentSimulation, t::Float64)
+    # `round(Int, ...)` tolerates floating point drift less than `dt / 2`
+    return round(Int, (t - Float64(sim.integrator.t)) / Float64(sim.integrator.dt))
 end
+n_steps_until(sim::AbstractComponentSimulation, t::ITime) =
+    div(t - sim.integrator.t, sim.integrator.dt) # integer division; exact for ITime
 
 """
-    step!(sim::AbstractComponentSimulation, t::ITime)
+    step!(sim::AbstractComponentSimulation, t::Union{Float64, ITime})
 
-Default step method for simulations using `ITime` as the time type.
-This method is suitable for simulations that use a ClimaTimeSteppers-style
-integrator, but should be extended for other models.
+Default step method for simulations that use a ClimaTimeSteppers-style
+integrator; it should be extended for other models.
 
-This method computes the number of steps to take based on the difference
-between the simulation time (stored in the integrator) and the coupler time
-`t`, divided by the simulation timestep. This generically handles the cases where
-the simulation's timestep is shorter than, longer than, or equal to that of the coupler.
+It steps the integrator to the coupler time `t`, so the simulation's timestep can be
+shorter than, longer than, or equal to that of the coupler.
 """
-NVTX.@annotate function step!(sim::AbstractComponentSimulation, t::ITime)
-    n_steps = div(t - sim.integrator.t, sim.integrator.dt) # integer division; exact for ITime
-    for _ in 1:n_steps
+NVTX.@annotate function step!(sim::AbstractComponentSimulation, t::Union{Float64, ITime})
+    for _ in 1:n_steps_until(sim, t)
         step!(sim.integrator)
     end
     return nothing
@@ -789,6 +825,15 @@ Note that the atmosphere model cannot be nothing.
 """
 AtmosSimulation(::Val{model_type}; kwargs...) where {model_type} =
     error("Unknown atmosphere model type: $model_type. Valid options are: :climaatmos")
+
+"""
+    default_parameter_files(::Val{model_type})
+
+Return the default parameter TOML files for the component model `model_type`.
+Defaults to `String[]`; component extensions specialize this for models with
+package-bundled default parameter files.
+"""
+default_parameter_files(::Val) = String[]
 
 """
     boundary_space(sim::CoupledSimulation)

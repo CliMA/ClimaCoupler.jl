@@ -80,16 +80,12 @@ function get_sim_var_dict(diagnostics_folder_path)
                     "mm/day",
                     conversion_function = x -> x .* Float32(-86400),
                 )
-                # For ClimaDiagnostics v0.3 and later, the dates are saved at
-                # the start of the reduction period
-                pkgversion(CD) < v"0.3" && (
-                    sim_var = ClimaAnalysis.shift_to_start_of_previous_month(sim_var)
-                )
                 return sim_var
             end
     )
 
-    for (short_name, _) in vcat(sim_obs_short_names_rad, sim_obs_short_names_sf)
+    short_names = first.(vcat(sim_obs_short_names_rad, sim_obs_short_names_sf))
+    for short_name in [short_names; "prw"; "clt"; "ts"]
         short_name in available_short_names && (
             sim_var_dict[short_name] =
                 () -> begin
@@ -99,12 +95,6 @@ function get_sim_var_dict(diagnostics_folder_path)
                         reduction = "average",
                         period = "1M",
                         coord_type = nothing,
-                    )
-                    # For ClimaDiagnostics v0.3 and later, the dates are saved at
-                    # the start of the reduction period
-                    pkgversion(CD) < v"0.3" && (
-                        sim_var =
-                            ClimaAnalysis.shift_to_start_of_previous_month(sim_var)
                     )
                     return sim_var
                 end
@@ -141,6 +131,58 @@ function get_obs_var_dict()
                 shift_by = Dates.firstdayofmonth,
             )
             return obs_var
+        end
+
+    obs_var_dict["prw"] =
+        (start_date) -> begin
+            obs_var = ClimaAnalysis.OutputVar(
+                joinpath(
+                    @clima_artifact("era5_monthly_averages_atmos_single_level_1979_2024"),
+                    "era5_monthly_averages_atmos_single_level_197901-202410.nc",
+                ),
+                "tcw",
+            )
+            ClimaAnalysis.transform_dates!(obs_var, Dates.firstdayofmonth)
+            ClimaAnalysis.set_reference_date!(obs_var, start_date)
+            (ClimaAnalysis.units(obs_var) == "kg m**-2") &&
+                (obs_var = ClimaAnalysis.set_units(obs_var, "kg m^-2"))
+            return obs_var
+        end
+
+    obs_var_dict["clt"] =
+        (start_date) -> begin
+            obs_var = ClimaAnalysis.OutputVar(
+                joinpath(
+                    @clima_artifact("radiation_obs"),
+                    "CERES_SYN1deg-Month_Terra-Aqua-NOAA20_Ed4.2_Subset_200003-202512.nc",
+                ),
+                "cldarea_total_mon",
+            )
+            ClimaAnalysis.transform_dates!(obs_var, Dates.firstdayofmonth)
+            ClimaAnalysis.set_reference_date!(obs_var, start_date)
+            (ClimaAnalysis.units(obs_var) == "percent") &&
+                (obs_var = ClimaAnalysis.set_units(obs_var, "%"))
+            return obs_var
+        end
+
+    # Sea surface temperature in K where the observed sea-ice concentration is at most 15%,
+    # and NaN elsewhere
+    obs_var_dict["ts"] =
+        (start_date) -> begin
+            hadley(field, name) = ClimaAnalysis.OutputVar(
+                joinpath(
+                    @clima_artifact("historical_sst_sic"),
+                    "MODEL.$field.HAD187001-198110.OI198111-202206.nc",
+                ),
+                name,
+            )
+            sst = hadley("SST", "SST")
+            ice = hadley("ICE", "SEAICE")
+            data = @. ifelse(ice.data > 15, NaN32, sst.data)
+            obs_var = ClimaAnalysis.convert_units(ClimaAnalysis.remake(sst; data), "K")
+            ClimaAnalysis.transform_dates!(obs_var, Dates.firstdayofmonth)
+            ClimaAnalysis.set_reference_date!(obs_var, start_date)
+            return ClimaAnalysis.apply_landmask(obs_var)
         end
 
     for (sim_name, obs_name) in sim_obs_short_names_sf

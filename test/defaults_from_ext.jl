@@ -4,11 +4,12 @@
 
 using Test
 import ClimaCoupler
-import ClimaCoupler: Input, Interfacer, Models
+import ClimaCoupler: Input, Interfacer, Models, SimCoordinator
 
 if isnothing(Base.get_extension(ClimaCoupler, :ClimaCouplerClimaAtmosExt))
     @testset "atmos_default_config_dict and set_albedos! with and without ClimaAtmos loaded" begin
         @test_logs (:warn, r"ClimaAtmos") @test Input.atmos_default_config_dict() == Dict()
+        @test Interfacer.default_parameter_files(Val(:climaatmos)) == String[]
         # the error thrown for a PrescribedOceanSimulation should tell the user to load ClimaAtmos or define their own set_albedos!
         @test_logs (:error, r"ClimaAtmos") Interfacer.set_albedos!(
             Models.PrescribedOceanSimulation(nothing),
@@ -26,6 +27,13 @@ if isnothing(Base.get_extension(ClimaCoupler, :ClimaCouplerClimaAtmosExt))
         import ClimaAtmos
         atmos_default = Input.atmos_default_config_dict()
         @test atmos_default isa Dict && !isempty(atmos_default)
+        @test Interfacer.default_parameter_files(Val(:climaatmos)) ==
+              [ClimaAtmos.Parameters.DEFAULT_PARAMS_FILEPATH]
+        coupled_pd = SimCoordinator.build_coupled_param_dict(
+            Float64,
+            Interfacer.default_parameter_files(Val(:climaatmos)),
+        )
+        @test coupled_pd["zd_rayleigh"] == 40000.0
         # test that the method being called when ClimaAtmos is loaded is different
         atmos_default_set_albedos! =
             which(Interfacer.set_albedos!, (Models.PrescribedOceanSimulation, Nothing))

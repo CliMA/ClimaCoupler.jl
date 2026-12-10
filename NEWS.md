@@ -4,6 +4,166 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Seawater saturation specific humidity over ocean
+The surface specific humidity over ocean (`:coare3` roughness) surfaces is
+`Thermodynamics.q_vap_saturation_seawater`: the saturation specific humidity over liquid water
+times the mole fraction of water in seawater (the ClimaParams parameter
+`mole_fraction_of_water_in_seawater`, 0.98), for the lowering of the saturation vapor pressure
+by sea salt (Raoult's law), as in the ClimaOcean OMIP configuration. It uses the saturation
+vapor pressure over liquid water below 0 °C too. The latent heat flux over ocean is lower for
+the same atmospheric and surface state.
+
+#### Add land runoff to the ocean
+`FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
+subsurface) over the land area each coupling step and spreads it uniformly over the ocean
+surface as the coupler field `F_runoff`. `OceananigansSimulation` applies this as a freshwater
+flux alongside rain. Land models provide runoff through `Interfacer.get_field(sim, Val(:runoff))`,
+which defaults to `nothing` (no runoff). Coupler checkpoints written before this change have no
+`F_runoff` and cannot be restored.
+
+#### Leaderboard: zonal means and three more comparisons
+Each bias map in `compute_leaderboard` has the zonal means of the simulation and the
+observations beside it. The variables are grouped by theme (e.g., `bias_water_annual.png`
+and `bias_water_seasonal.png`). Three more variables are compared: `prw` with ERA5 total
+column water, `clt` with CERES SYN1deg total cloud area fraction, and `ts` with Hadley/OI
+SST where the observed sea-ice concentration is at most 15%.
+
+#### Use GPCP Version 3.3 for precipitation observations
+The `precipitation_obs` artifact is now GPCP Version 3.3 monthly precipitation on a
+0.5° grid from January 1983 to November 2025, replacing GPCP Version 2.3 on a 2.5° grid
+from January 1979 to September 2024.
+
+#### Surface-fraction updates and cache restarts
+`FieldExchanger.update_surface_fractions!` and `OceananigansSimulation`'s
+`align_surface_fractions!` update the ice and ocean area fractions in place and
+check that the area fractions sum to 1 at initialization only, which removes
+two global reductions from each coupling step.
+
+`Checkpointer.restore!` sets mutable scalar `Ref`s in a model cache, such as
+the ClimaAtmos staleness flags, to their checkpointed values, which fixes
+`restart_cache` restarts that failed when a flag had changed. Existing cache
+checkpoints remain restorable. `Checkpointer` skips
+`ClimaComms.AbstractGraphContext` objects by type.
+
+#### Concurrent and overlapped component stepping
+`step_concurrently` steps sea ice then ocean in a task of their own while the
+calling task steps land then atmosphere. Component models opt in to this with
+`Interfacer.is_overlapped`. This feature is meant to be used with multiple threads
+and on a GPU, though the savings are minimal on a single GPU due to shared compute.
+
+`overlap_slow_surfaces`, which requires `step_concurrently`, runs each ocean/sea
+ice step across the `k = dt_ocean / dt_cpl` coupling steps it spans rather than
+blocking on it within one. While that step is in flight the coupler holds the
+ocean and sea ice state it last read, so the atmosphere sees each ocean step
+`k − 1` coupling steps later (one step when `k = 1`).
+
+Both default to `false`. `CoupledSimulation` has a new `schedule` field, an
+`Interfacer.SteppingSchedule`, passed before `flux_accumulators`.
+
+`FluxAccumulator` divides its coupler-field sums by their own count,
+`n_coupler_steps`, so the push at initialization averages the two exchanges it
+follows rather than summing them.
+
+#### Average ClimaAtmos precipitation over the atmosphere steps of a coupling step
+The `liquid_precipitation` and `snow_precipitation` that `ClimaAtmosSimulation` passes to the surfaces
+are the mean over the atmosphere steps taken in one coupling step, not just the last value.
+
+#### Component parameter defaults (behavior change)
+All components now share one set of parameters: ClimaParams defaults, then ClimaAtmos
+and ClimaLand defaults (overlapping names error), then `coupler_toml`.
+- Land: ClimaLand's default parameters now take precedence over ClimaParams defaults, which
+  changes land physics.
+- Atmosphere: ClimaAtmos's `toml/default_parameters.toml` is now included in the shared
+  defaults. Setting `toml` in an atmosphere config file is
+  no longer supported; use `coupler_toml` instead.
+
+#### Use `update_constrain_state_every: "step"` for 0M ProgEDMF
+`config/atmos_configs/climaatmos_progedmf.yml` sets `update_constrain_state_every: "step"` (the previous
+ClimaAtmos default). With `"stage"` (the default since CliMA/ClimaAtmos.jl#4968), coupled 1° 0M ProgEDMF
+weather forecasts crash within hours.
+
+The nightly and weekly AMIP configs (0M and 1M ProgEDMF) use `dt: "180secs"` and `dt_cpl: "180secs"` (previously 120 s).
+
+#### Non-negative control-volume weights for exchange-grid fluxes (contd.)
+- [#2160](https://github.com/CliMA/ClimaCoupler.jl/pull/2160): Fluxes into ocean and sea-ice
+  cells are divided by the ocean's cell area, so the step from the polygons to the cells
+  conserves their global integral.
+
+#### Prescribed sea ice: melt-dependent albedo, 0 °C surface melting point, and hemispheric thickness
+- [#2217](https://github.com/CliMA/ClimaCoupler.jl/pull/2217): `PrescribedIceSimulation`
+  changes its physics and its `IceSlabParameters` API.
+  - The surface albedo ramps linearly from `α_cold = 0.78` (cold, snow-covered ice) to
+    `α_melt = 0.55` (melt ponds) over the `ΔT_melt = 3` K below `T_freeze`, instead of
+    a constant `α = 0.65`. The albedo is evaluated once per coupling step and held fixed
+    while the ice steps, so the atmosphere and the ice absorb the same shortwave.
+  - `T_freeze` is now the melting point of the ice surface and defaults to 273.15 K
+    (was 271.2 K, the freezing point of seawater). The surface temperature is capped at
+    `T_freeze`, which caps the bulk temperature at `(T_base + T_freeze) / 2`.
+  - The thickness is prescribed by hemisphere: `h_nh = 2` m for latitudes ≥ 0 and
+    `h_sh = 1` m for latitudes < 0, instead of a single `h = 2` m.
+  - **Breaking:** the `IceSlabParameters` fields and keyword arguments `h` and `α` are
+    removed; use `h_nh`/`h_sh` and `α_cold`/`α_melt`/`ΔT_melt`.
+  - **Breaking:** the sea-ice cache gains `α_sfc` and `h_ice`, so cache checkpoints
+    written before this change cannot be restored with `restart_cache = true`.
+
+#### Prescribed sea ice: hemispheric melt albedo and freezing-point start for new ice
+- [#2245](https://github.com/CliMA/ClimaCoupler.jl/pull/2245): `PrescribedIceSimulation`
+  changes its physics and its `IceSlabParameters` API.
+  - The melt albedo at `T_sfc = T_freeze` is set by hemisphere: `α_melt_nh = 0.55`
+    (melt ponds) for latitudes ≥ 0 and `α_melt_sh = 0.72` (wet snow, which largely
+    persists through the Antarctic summer) for latitudes < 0.
+  - Ice-free cells hold `T_bulk = T_base`, the freezing point of seawater, at
+    initialization and after each daily SIC update, so newly formed ice starts at
+    `T_sfc = T_base` instead of a stale or fallback temperature.
+  - **Breaking:** the `IceSlabParameters` field and keyword argument `α_melt` is replaced
+    by `α_melt_nh` and `α_melt_sh`.
+
+#### Move CI and the experiment environments to Julia 1.13 and CUDA 6
+Buildkite runs Julia 1.13.3, and the experiment environments ship `Manifest-v1.13.toml` instead of
+`Manifest-v1.11.toml`. The AMIP and CMIP environments require CUDA 6.
+
+#### Update to ClimaDiagnostics v0.4
+Time-reduced diagnostics no longer include the initial state, so the first window of the coupler and
+atmosphere diagnostics is no longer `NaN` for fields such as shortwave fluxes. NetCDF diagnostics no
+longer have `date` and `date_bnds`, and `time` is in seconds since `start_date`. `DictWriter` and
+`HDF5Writer` save time-reduced diagnostics at the start of their window.
+
+#### Fix land restarts
+Restarted runs with a ClimaLand model now start the land model at the restart time instead of
+`t = 0` when not using `ITime`.
+
+#### Fix restart time when restart options are set after loading the config
+`CoupledSimulation(config_dict)` now updates `t_start` from `restart_t` (or the latest checkpoint
+when `detect_restart_files` is set), so restart options set after `get_coupler_config_dict` no
+longer restart the checkpointed state at the original `t_start`. `Checkpointer.restart!` errors if
+the coupled simulation does not start at the checkpoint time. Non-`ITime` runs with a prescribed
+ocean no longer error with `UndefVarError: Dates`.
+
+v0.3.0
+-------
+
+#### Checkpoints do not save or restore ClimaCore spaces
+Cache checkpoints skip ClimaCore spaces and grids, which remain unchanged during
+simulations, so they no longer store the local geometry of every field's space.
+
+#### Split ocean and sea-ice output files by size
+The Oceananigans and ClimaSeaIce output writers start a new part file when a file reaches 2 GiB, instead of
+every 15 days, so output less frequent than every 15 days no longer stores a copy of the grid with every record.
+
+#### Set `dz_top` for the stretched atmosphere grids
+ClimaAtmos stretches vertical grids with ClimaCore's two-scale
+`BoundaryLayerHyperbolicTangentStretching` (CliMA/ClimaAtmos.jl#4949), which admits a range of
+`z_elem` set by `dz_bottom`, `dz_top` (3000 m by default), `z_pbl`, and `z_max`. The configs whose
+grids lie outside that range for the default `dz_top` now set `dz_top` just above the top spacing
+the single-scale stretching gives them, which keeps their grids close to their current spacing.
+ClimaAtmos versions without the two-scale stretching ignore the key.
+
+#### Non-negative control-volume weights for exchange-grid fluxes
+- [#2152](https://github.com/CliMA/ClimaCoupler.jl/pull/2152): The polygon → SE-node scatter
+  weights each polygon by its area inside control volumes around the nodes, so masked flux
+  transfers stay bounded without the flux clamp or `cov_cutoff`. The wet, sea-ice and
+  open-ocean area fractions are the DSS'd coverages of these weights.
+
 #### Add ocean config options
 New `ocean_float_type` (`Float64` by default) and `ocean_vertical_levels` (60 by default) options set the
 Oceananigans float type and number of levels.

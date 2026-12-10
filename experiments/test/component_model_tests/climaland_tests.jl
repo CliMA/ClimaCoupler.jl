@@ -143,6 +143,7 @@ end
         thermo_params, # thermo_params
         nothing, # diags_handler
         true, # save_cache
+        Interfacer.SteppingSchedule(false, false), # schedule
         (;), # flux_accumulators
     )
 
@@ -199,5 +200,65 @@ end
         if !(driver in [:P_liq, :P_snow])
             @test getproperty(land_sim.integrator.p.drivers, driver) != zero_field
         end
+    end
+end
+
+@testset "Shared coupled parameter defaults (ClimaAtmos + ClimaLand)" begin
+    @test Interfacer.default_parameter_files(Val(:climaatmos)) ==
+          [CA.Parameters.DEFAULT_PARAMS_FILEPATH]
+    @test Interfacer.default_parameter_files(Val(:bucket)) ==
+          [CL.Parameters.DEFAULT_PARAMS_FILEPATH]
+    @test Interfacer.default_parameter_files(Val(:integrated)) ==
+          [CL.Parameters.DEFAULT_PARAMS_FILEPATH]
+    @test Interfacer.default_parameter_files(Val(:nothing)) == String[]
+
+    default_files = reduce(
+        vcat,
+        Interfacer.default_parameter_files.((
+            Val(:climaatmos),
+            Val(:integrated),
+            Val(:prescribed),
+            Val(:prescribed),
+        )),
+    )
+    cp_defaults = CP.create_toml_dict(FT)
+    coupled_pd = ClimaCoupler.SimCoordinator.build_coupled_param_dict(FT, default_files)
+
+    # ClimaAtmos default takes precedence over ClimaParams default
+    @test coupled_pd["zd_rayleigh"] == FT(40000)
+    @test coupled_pd["zd_rayleigh"] != cp_defaults["zd_rayleigh"]
+    # ClimaLand defaults take precedence over ClimaParams defaults
+    @test coupled_pd["snow_scalar_roughness_length"] == FT(0.001)
+    @test coupled_pd["snow_scalar_roughness_length"] !=
+          cp_defaults["snow_scalar_roughness_length"]
+    @test coupled_pd["canopy_emissivity"] == FT(0.98)
+    @test coupled_pd["canopy_emissivity"] != cp_defaults["canopy_emissivity"]
+    @test isempty(coupled_pd.override_dict)
+
+    # coupler_toml overrides take precedence over both component defaults
+    mktempdir() do dir
+        override_path = joinpath(dir, "override.toml")
+        write(
+            override_path,
+            """
+            [zd_rayleigh]
+            value = 35000.0
+            type = "float"
+
+            [canopy_emissivity]
+            value = 0.95
+            type = "float"
+            """,
+        )
+        coupled_pd_ovr = ClimaCoupler.SimCoordinator.build_coupled_param_dict(
+            FT,
+            default_files,
+            [override_path],
+        )
+        @test coupled_pd_ovr["zd_rayleigh"] == FT(35000)
+        @test coupled_pd_ovr["canopy_emissivity"] == FT(0.95)
+        @test coupled_pd_ovr["snow_scalar_roughness_length"] == FT(0.001)
+        @test Set(keys(coupled_pd_ovr.override_dict)) ==
+              Set(["zd_rayleigh", "canopy_emissivity"])
     end
 end

@@ -11,6 +11,7 @@ dt_land: "360secs" # 6 minutes
 dt_ocean: "1800secs" # 30 minutes
 dt_seaice: "1800secs" # 30 minutes
 dz_bottom: 100.0
+dz_top: 4050.0
 energy_check: false
 h_elem: 8
 ice_model: "clima_seaice"
@@ -33,6 +34,7 @@ seaice_diagnostic_mode: "instantaneous"
 seaice_progress_interval: "1800secs"
 simple_ocean: true
 start_date: "20100101"
+step_concurrently: true
 surface_setup: "PrescribedSurface"
 t_end: "3hours"
 topo_smoothing: true

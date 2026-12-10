@@ -198,9 +198,9 @@ end
 """
     save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin])
 
-Save the computed `sypd`, `walltime_per_coupling_step`, and memory usage to text files 
-in the `artifacts` directory. `t_timed_start` is the simulated time (in seconds) at which 
-the timed portion of the run began (see the `precompile` flag in [run!](@ref)). 
+Save the computed `sypd`, `walltime_per_coupling_step`, and memory usage to text files
+in the `artifacts` directory. `t_timed_start` is the simulated time (in seconds) at which
+the timed portion of the run began (see the `precompile` flag in [run!](@ref)).
 """
 function save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin])
     if ClimaComms.iamroot(ClimaComms.context(cs))

@@ -80,7 +80,7 @@ a fully-linearized (Newton) step of the skin balance Jᵃ(Tₛ) + (Tₛ - Tᵢ)/
     Tₛⁿ⁺¹ = (Tᵢ - R · (Jᵃ - Λ Tₛⁿ)) / (1 + R Λ),    Λ = 4σϵTₛⁿ³ + ∂F_turb/∂Tₛ
 
 where Jᵃ = σϵTₛⁿ⁴ - (1-α)SW↓ - ϵLW↓ + F_sh + F_lh  (positive upward) and
-F_turb = F_sh + F_lh. 
+F_turb = F_sh + F_lh.
 
 Single iteration update is safeguarded by
 ±ΔT_iter_max, and the result is capped at the melting

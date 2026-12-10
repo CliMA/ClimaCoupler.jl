@@ -580,7 +580,7 @@ end
 
 Extension of `Interfacer.progress` for the integrated ClimaLand model.
 
-Output some useful stats with a frequency determined by the `land_progress_interval` 
+Output some useful stats with a frequency determined by the `land_progress_interval`
 config option.
 """
 function Interfacer.progress(land_sim::ClimaLandSimulation, cs)

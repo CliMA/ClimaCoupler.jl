@@ -43,20 +43,6 @@ steps:
 
     steps:
 
-      - label: "GPU AMIP + ED only"
-        key: "amip_edonly"
-        command: "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_edonly.yml --job_id amip_edonly"
-        artifact_paths: "output/amip_edonly/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          queue: clima
-          modules: climacommon/2026_11_06-1.13.3
-          slurm_gpus_per_task: 1
-          slurm_cpus_per_task: 4
-          slurm_ntasks: 1
-          slurm_mem: 32GB
-
       - label: "GPU AMIP + prog. EDMF + integrated land"
         key: "amip_progedmf_land"
         command:
@@ -72,54 +58,9 @@ steps:
           slurm_ntasks: 1
           slurm_mem: 32GB
 
-      - label: "GPU AMIP + prog. EDMF + integrated land + 2K SST"
-        key: "amip_progedmf_land_p2k"
-        command:
-          - "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_progedmf_land_p2k.yml --job_id amip_progedmf_land_p2k"
-        artifact_paths: "output/amip_progedmf_land_p2k/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          queue: clima
-          modules: climacommon/2026_11_06-1.13.3
-          slurm_gpus_per_task: 1
-          slurm_cpus_per_task: 4
-          slurm_ntasks: 1
-          slurm_mem: 32GB
-
-      - label: "GPU AMIP + prog. EDMF + 1M + integrated land"
-        key: "amip_progedmf_1m_land"
-        command:
-          - "julia --color=yes --project=experiments/AMIP/ experiments/AMIP/run_simulation.jl --config_file $CONFIG_PATH/amip_progedmf_1m_land.yml --job_id amip_progedmf_1m_land"
-        artifact_paths: "output/amip_progedmf_1m_land/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          queue: clima
-          modules: climacommon/2026_11_06-1.13.3
-          slurm_gpus_per_task: 1
-          slurm_cpus_per_task: 4
-          slurm_ntasks: 1
-          slurm_mem: 32GB
-
-
   - group: "CMIP simulations"
 
     steps:
-      - label: "CMIP: Simple atmosphere"
-        key: "cmip_simple_atmos"
-        command:
-            - "julia --threads=3 --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $CONFIG_PATH/cmip_simple_atmos.yml --job_id cmip_simple_atmos"
-        artifact_paths: "output/cmip_simple_atmos/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          queue: clima
-          modules: climacommon/2026_11_06-1.13.3
-          slurm_mem: 64GB
-          slurm_cpus_per_task: 4
-          slurm_gpus: 1
-
       - label: "CMIP: Full atmosphere"
         key: "cmip_progedmf_1m"
         command:
@@ -133,25 +74,3 @@ steps:
           slurm_mem: 32GB
           slurm_cpus_per_task: 4
           slurm_gpus: 1
-
-  - wait
-
-  - group: "Job analysis and reporting"
-
-    steps:
-
-      - label: ":thermometer: Cess climate sensitivity approximation from p2K runs"
-        key: "cess_from_p2k"
-        command:
-          - "julia --color=yes --project=experiments/AMIP/ test/cess_climate_sensitivity.jl output/amip_progedmf_land output/amip_progedmf_land_p2k output/ecs_analysis"
-        artifact_paths: "output/ecs_analysis/*"
-        agents:
-          queue: clima
-          modules: climacommon/2026_11_06-1.13.3
-
-      # plot job performance history
-      - label: ":chart_with_downwards_trend: build history"
-        command:
-          - build_history main # name of branch to plot
-        artifact_paths:
-          - "build_history.html"

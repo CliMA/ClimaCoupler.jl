@@ -644,10 +644,10 @@ version = "1.16.0"
 
 [[deps.ClimaParams]]
 deps = ["Dates", "Preferences", "TOML"]
-git-tree-sha1 = "398d79d966588a6a57b3af61bb399be949b01ad5"
+git-tree-sha1 = "c1e95c7e1a8ecb31002b847dddd2ca3f7f99dcbd"
 registries = "General"
 uuid = "5c42b081-d73a-476f-9059-fd94b934656c"
-version = "1.3.14"
+version = "1.3.15"
 
 [[deps.ClimaTimeSteppers]]
 deps = ["ClimaComms", "Krylov", "LinearAlgebra", "LinearOperators", "NVTX", "NullBroadcasts", "StaticArrays"]
@@ -3300,11 +3300,11 @@ uuid = "b718987f-49a8-5099-9789-dcd902bef87d"
 version = "1.0.2"
 
 [[deps.Thermodynamics]]
-deps = ["ClimaParams", "ForwardDiff", "Random", "RootSolvers"]
-git-tree-sha1 = "cb6e9876cf75fab1fdef5aea550f387f17d0367d"
+deps = ["ClimaParams", "RootSolvers"]
+git-tree-sha1 = "a1dba2f84d1ed94566e9999f344c8ca5098be46c"
 registries = "General"
 uuid = "b60c26fb-14c3-4610-9d3e-2d17fe7ff00c"
-version = "1.4.0"
+version = "1.5.0"
 
 [[deps.ThreadTeams]]
 deps = ["ScopedValues"]

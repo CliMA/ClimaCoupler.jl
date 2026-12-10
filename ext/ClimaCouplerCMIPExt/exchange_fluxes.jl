@@ -192,8 +192,7 @@ end
         FT(0), # q_liq
         FT(0), # q_ice
     )
-    q_sfc =
-        FluxCalculator.seawater_saturation_specific_humidity(thermo_params, T_sfc, ρ_sfc)
+    q_sfc = TD.q_vap_saturation_seawater(thermo_params, T_sfc, ρ_sfc)
     uv_int = StaticArrays.SVector(u_atmos, v_atmos)
     return FluxCalculator.get_surface_fluxes(
         surface_fluxes_params,

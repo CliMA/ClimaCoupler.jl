@@ -1,8 +1,8 @@
 # This file is machine-generated - editing it directly is not advised
 
-julia_version = "1.13.4"
+julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "07a97c7cdddd8a60f334eac792b01eda6c70c898"
+project_hash = "8a0aa482cb24294f4d303bb7f97d4e05407396b9"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -624,10 +624,10 @@ version = "1.16.0"
 
 [[deps.ClimaParams]]
 deps = ["Dates", "Preferences", "TOML"]
-git-tree-sha1 = "398d79d966588a6a57b3af61bb399be949b01ad5"
+git-tree-sha1 = "c1e95c7e1a8ecb31002b847dddd2ca3f7f99dcbd"
 registries = "General"
 uuid = "5c42b081-d73a-476f-9059-fd94b934656c"
-version = "1.3.14"
+version = "1.3.15"
 
 [[deps.ClimaSeaIce]]
 deps = ["Adapt", "JLD2", "KernelAbstractions", "Oceananigans", "RootSolvers", "SeawaterPolynomials"]
@@ -2311,7 +2311,7 @@ version = "0.3.4"
 
 [[deps.MozillaCACerts_jll]]
 uuid = "14a3606d-f60d-562e-9121-12d972cd8159"
-version = "2026.11.5"
+version = "2026.10.20"
 
 [[deps.MuladdMacro]]
 deps = ["PrecompileTools"]
@@ -2517,7 +2517,7 @@ version = "0.3.34+0"
 [[deps.OpenBLAS_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "4536629a-c528-5b80-bd46-f80d51c5b363"
-version = "0.3.30+1"
+version = "0.3.30+0"
 
 [[deps.OpenEXR]]
 deps = ["Colors", "FileIO", "OpenEXR_jll"]
@@ -3377,11 +3377,11 @@ uuid = "b718987f-49a8-5099-9789-dcd902bef87d"
 version = "1.0.2"
 
 [[deps.Thermodynamics]]
-deps = ["ClimaParams", "ForwardDiff", "Random", "RootSolvers"]
-git-tree-sha1 = "cb6e9876cf75fab1fdef5aea550f387f17d0367d"
+deps = ["ClimaParams", "RootSolvers"]
+git-tree-sha1 = "a1dba2f84d1ed94566e9999f344c8ca5098be46c"
 registries = "General"
 uuid = "b60c26fb-14c3-4610-9d3e-2d17fe7ff00c"
-version = "1.4.0"
+version = "1.5.0"
 
 [[deps.TiffImages]]
 deps = ["CodecZstd", "ColorTypes", "DataStructures", "DocStringExtensions", "FileIO", "FixedPointNumbers", "IndirectArrays", "Inflate", "Mmap", "OffsetArrays", "PkgVersion", "PrecompileTools", "ProgressMeter", "SIMD", "UUIDs"]
@@ -3853,7 +3853,7 @@ version = "2023.1.0+0"
 [[deps.p7zip_jll]]
 deps = ["Artifacts", "CompilerSupportLibraries_jll", "Libdl"]
 uuid = "3f19e933-33d8-53b3-aaab-bd5110c3b7a0"
-version = "17.8.5+0"
+version = "17.8.3+0"
 
 [[deps.s2n_tls_jll]]
 deps = ["Artifacts", "JLLWrappers", "Libdl"]

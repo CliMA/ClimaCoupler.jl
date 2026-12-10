@@ -680,18 +680,3 @@ FluxCalculator.ocean_seaice_fluxes!(::SteppingOcean, ice_sim::CountingSeaIce) =
     FluxCalculator.ocean_seaice_fluxes!(cs)
     @test ice_sim.call_count[] == 1
 end
-
-@testset "seawater saturation specific humidity for FT=$FT" for FT in (Float32, Float64)
-    thermo_params = TDP.ThermodynamicsParameters(FT)
-    ρ = FT(1.2)
-
-    # Above 0 °C, 0.98 of the value over fresh water
-    T = FT(293.15)
-    @test FluxCalculator.seawater_saturation_specific_humidity(thermo_params, T, ρ) ≈
-          FT(0.98) * TD.q_vap_saturation(thermo_params, T, ρ, 0, 0)
-
-    # Below 0 °C, seawater saturates over liquid water, above the value over ice
-    T = FT(271.35)
-    @test FluxCalculator.seawater_saturation_specific_humidity(thermo_params, T, ρ) >
-          FT(0.98) * TD.q_vap_saturation(thermo_params, T, ρ, 0, 0)
-end

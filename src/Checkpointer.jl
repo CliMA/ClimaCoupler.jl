@@ -132,18 +132,9 @@ end
 """
     get_model_cache_to_checkpoint(sim::Interfacer.AbstractComponentSimulation)
 
-Prepare the cache for checkpointing by moving the entire cache to CPU.
-"""
-function get_model_cache_to_checkpoint(sim::Interfacer.AbstractComponentSimulation)
-    return CC.Adapt.adapt(Array, get_model_cache(sim))
-end
-
-"""
-    get_model_cache_to_checkpoint(sim::Interfacer.AbstractAtmosSimulation)
-
-Prepare the atmos cache for checkpoint by selectively moving parts of the atmos
-cache to CPU instead of moving the entire atmos cache to CPU, resulting in a
-much smaller saved file.
+Prepare the cache for checkpoint by selectively moving parts of the cache to CPU
+instead of moving the entire cache to CPU, resulting in a much smaller saved
+file.
 
 # Implementation Details
 
@@ -170,19 +161,13 @@ A vector of objects from the cache. Elements may reference the same underlying
 data if they share object IDs. The order of the objects in the vector is
 determined by `CacheIterator`.
 """
-function get_model_cache_to_checkpoint(
-    sim::Union{
-        Interfacer.AbstractAtmosSimulation,
-        Interfacer.AbstractLandSimulation,
-        Interfacer.AbstractImplicitFluxSimulation,
-    },
-)
-    atmos_cache_itr = CacheIterator(sim)
+function get_model_cache_to_checkpoint(sim::Interfacer.AbstractComponentSimulation)
+    cache_itr = CacheIterator(sim)
     cache_vec = [] # Elements of the vector can be any type
     # Keep track of the object ID and its index in the vector while iterating
     # through the fields of the cache
     obj_id_to_idx_map = Dict{UInt64, Int}()
-    for (i, obj_saved) in enumerate(atmos_cache_itr)
+    for (i, obj_saved) in enumerate(cache_itr)
         obj_id = objectid(obj_saved)
         if obj_id in keys(obj_id_to_idx_map)
             # Reuse the same object if we encountered the same object ID while
@@ -196,8 +181,8 @@ function get_model_cache_to_checkpoint(
     end
 
     # Recreate views if needed
-    atmos_cache_itr = CacheIterator(sim)
-    for (i, (obj_cache, obj_saved)) in enumerate(zip(cache_vec, atmos_cache_itr))
+    cache_itr = CacheIterator(sim)
+    for (i, (obj_cache, obj_saved)) in enumerate(zip(cache_vec, cache_itr))
         obj_cache isa SubArray || continue
         # When the SubArray is adapted to CPU, its parent array is lost. Here we
         # look up the parent array's object ID in the cache, find the
@@ -221,43 +206,17 @@ function get_model_cache_to_checkpoint(
 end
 
 """
-    restore_cache!(sim::Interfacer.AbstractComponentSimulation, new_cache)
-
-Replace the cache in `sim` with `new_cache`.
-
-Component models can define new methods for this to change how cache is restored.
-"""
-function restore_cache!(sim::Interfacer.AbstractComponentSimulation, new_cache)
-    return nothing
-end
-
-"""
-    restore_cache!(
-        sim::Union{
-            Interfacer.AbstractAtmosSimulation,
-            Interfacer.AbstractLandSimulation,
-            Interfacer.AbstractImplicitFluxSimulation,
-        },
-        cache_vec,
-    )
+    restore_cache!(sim::Interfacer.AbstractComponentSimulation, cache_vec, comms_ctx)
 
 Restore the cache of `sim` using `cache_vec` saved from
 `checkpoint_model_cache`.
 
-The cache of these simulations is saved as a vector of objects instead of being
-saved as the entire cache, as is done for the other models. This reduces the
-file size of the saved cache. See `checkpoint_model_cache` and
-`get_model_cache_to_checkpoint` for more information on how the cache is saved.
+The cache is saved as a vector of objects instead of being saved as the entire
+cache. This reduces the file size of the saved cache. See
+`checkpoint_model_cache` and `get_model_cache_to_checkpoint` for more
+information on how the cache is saved.
 """
-function restore_cache!(
-    sim::Union{
-        Interfacer.AbstractAtmosSimulation,
-        Interfacer.AbstractLandSimulation,
-        Interfacer.AbstractImplicitFluxSimulation,
-    },
-    cache_vec,
-)
-    comms_ctx = ClimaComms.context(get_model_prog_state(sim))
+function restore_cache!(sim::Interfacer.AbstractComponentSimulation, cache_vec, comms_ctx)
     # This assumes that the traversals over the two caches are the same
     for (i, obj_restored) in enumerate(CacheIterator(sim))
         obj_saved = cache_vec[i]
@@ -385,7 +344,7 @@ function restart!(cs, checkpoint_dir, checkpoint_t, restart_cache)
                 checkpoint_dir,
                 "checkpoint_cache_$(pid)_$(nameof(sim))_$(checkpoint_t).jld2",
             )
-            restart_model_cache!(sim, input_file_cache)
+            restart_model_cache!(sim, input_file_cache, ClimaComms.context(cs))
         end
     end
     input_file_coupler_fields =
@@ -404,7 +363,7 @@ function restart!(cs, checkpoint_dir, checkpoint_t, restart_cache)
 end
 
 """
-    restart_model_cache!(sim, input_file)
+    restart_model_cache!(sim, input_file, comms_ctx)
 
 Restore the cache of `sim` from `input_file`.
 
@@ -412,14 +371,14 @@ The default implementation uses `get_model_cache(sim)` to check whether the
 simulation has a cache. If `get_model_cache` returns `nothing`, this function
 does nothing.
 
-It relies on `restore_cache!(sim, old_cache)`, which has to be implemented by
-the component models that have a cache.
+It relies on `restore_cache!(sim, cache_vec, comms_ctx)`, which needs
+`get_cache_ignore` to be implemented by the component models that have a cache.
 """
-function restart_model_cache!(sim, input_file)
+function restart_model_cache!(sim, input_file, comms_ctx)
     isnothing(get_model_cache(sim)) && return nothing
     ispath(input_file) || error("File $(input_file) not found")
     JLD2.jldopen(input_file) do file
-        restore_cache!(sim, file["cache"])
+        restore_cache!(sim, file["cache"], comms_ctx)
     end
 end
 
@@ -941,12 +900,6 @@ function get_cache_ignore(::Interfacer.AbstractAtmosSimulation)
         :lon,        # "required but unused" per RRTMGP source comment
         :aero_size,  # partially filled; unused size slots remain undef
     ])
-end
-
-function get_cache_ignore(::Interfacer.AbstractComponentSimulation)
-    return error("List of symbols to ignore when iterating the fields of the
-    cache is not supported for this model. Checkpoint by saving the entire
-    cache instead or define get_cache_ignore to use CacheIterator.")
 end
 
 end # module

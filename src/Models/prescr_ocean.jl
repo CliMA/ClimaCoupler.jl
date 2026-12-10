@@ -219,15 +219,9 @@ function Interfacer.add_coupler_fields!(coupler_field_names, ::PrescribedOceanSi
     push!(coupler_field_names, ocean_coupler_fields...)
 end
 
-function Checkpointer.restore_cache!(sim::PrescribedOceanSimulation, new_cache)
-    old_cache = Checkpointer.get_model_cache(sim)
-    for p in propertynames(old_cache)
-        if getproperty(old_cache, p) isa CC.Fields.Field
-            ArrayType = ClimaComms.array_type(getproperty(old_cache, p))
-            parent(getproperty(old_cache, p)) .=
-                ArrayType(parent(getproperty(new_cache, p)))
-        end
-    end
+# Parameters and times are set by the restarted run
+function Checkpointer.get_cache_ignore(::PrescribedOceanSimulation)
+    return Set([:thermo_params, :t, :SST_schedule, :start_date])
 end
 
 """

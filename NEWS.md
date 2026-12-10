@@ -4,6 +4,18 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Checkpoint every model cache with `CacheIterator`
+The caches of the land, prescribed ocean, and prescribed sea-ice simulations are checkpointed
+object by object with `Checkpointer.CacheIterator`, as the atmosphere cache already was, instead
+of as a whole cache.
+  - **Breaking:** `Checkpointer.restore_cache!` has one method for all component models, which
+    receives the vector of objects saved by `Checkpointer.get_model_cache_to_checkpoint`.
+    Component models no longer define their own.
+  - **Breaking:** `Checkpointer.restart_model_cache!` and `Checkpointer.restore_cache!` take the
+    comms context as a third argument.
+  - **Breaking:** land, prescribed ocean, and prescribed sea-ice cache checkpoints written before
+    this change cannot be restored with `restart_cache = true`.
+
 #### Seawater saturation specific humidity over ocean
 The surface specific humidity over ocean (`:coare3` roughness) surfaces is
 `Thermodynamics.q_vap_saturation_seawater`: the saturation specific humidity over liquid water

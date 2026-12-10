@@ -61,8 +61,7 @@ The `Prek checks` workflow runs the hooks defined in
 [`.pre-commit-config.yaml`](https://github.com/CliMA/ClimaCoupler.jl/blob/main/.pre-commit-config.yaml)
 on every file. They format Julia code with JuliaFormatter (pinned in the
 `.dev/format/` environment), trim trailing whitespace, fix missing final
-newlines, validate TOML and YAML, and flag `[units] (text)` patterns that
-Documenter would parse as links.
+newlines, and validate TOML and YAML.
 
 To run the same checks locally on each commit, install
 [`prek`](https://prek.j178.dev) and the git hooks once:

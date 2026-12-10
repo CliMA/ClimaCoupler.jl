@@ -66,24 +66,24 @@ Initialize the `IceSlabParameters` object with the coupled parameters.
 
 # Arguments
 - `coupled_param_dict`: a dictionary of coupled parameters (required)
-- `h_nh`: ice thickness in the Northern Hemisphere (`lat ≥ 0`) [m]; default: 2
-- `h_sh`: ice thickness in the Southern Hemisphere (`lat < 0`) [m]; default: 1
-- `ρ`: density of sea ice [kg / m3]; default: 900
-- `c`: specific heat of sea ice [J / kg / K]; default: 2100
-- `T_base`: temperature of sea water at the ice base [K]; default: 271.2
-- `z0m`: roughness length for momentum [m]; default: 1e-4
-- `z0b`: roughness length for tracers [m]; default: 1e-4
-- `T_freeze`: melting temperature of sea-ice surface [K]; default: 273.15
-- `k_ice`: thermal conductivity of sea ice [W / m / K]; default: 2
+- `h_nh`: ice thickness in the Northern Hemisphere (`lat ≥ 0`) [m] (default: 2)
+- `h_sh`: ice thickness in the Southern Hemisphere (`lat < 0`) [m] (default: 1)
+- `ρ`: density of sea ice [kg / m3] (default: 900)
+- `c`: specific heat of sea ice [J / kg / K] (default: 2100)
+- `T_base`: temperature of sea water at the ice base [K] (default: 271.2)
+- `z0m`: roughness length for momentum [m] (default: 1e-4)
+- `z0b`: roughness length for tracers [m] (default: 1e-4)
+- `T_freeze`: melting temperature of sea-ice surface [K] (default: 273.15)
+- `k_ice`: thermal conductivity of sea ice [W / m / K] (default: 2)
 - `α_cold`: cold snow-covered sea-ice albedo for `T_sfc ≤ T_freeze - ΔT_melt`
   (default: 0.78)
 - `α_melt_nh`: Northern Hemisphere (`lat ≥ 0`) sea-ice albedo with melt ponds at
   `T_sfc = T_freeze` (default: 0.55)
 - `α_melt_sh`: Southern Hemisphere (`lat < 0`) summer wet-snow sea-ice albedo at
   `T_sfc = T_freeze` (default: 0.72)
-- `ΔT_melt`: melt-ramp width below `T_freeze` [K]; default: 3
+- `ΔT_melt`: melt-ramp width below `T_freeze` [K] (default: 3)
 - `ϵ`: emissivity of sea ice (default: 1)
-- `T_sfc_min`: minimum allowed surface temperature [K]; default: 200
+- `T_sfc_min`: minimum allowed surface temperature [K] (default: 200)
 
 # Returns
 - `IceSlabParameters{FT}`: an `IceSlabParameters` object

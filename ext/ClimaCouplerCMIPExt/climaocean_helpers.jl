@@ -17,7 +17,7 @@ end
 flux_field(condition) = condition
 flux_field(bc::OC.BoundaryConditions.DiscreteBoundaryFunction) = flux_field(bc.func)
 
-# `MultipleFluxes` is internal to NumericalEarth, once we detach completely and restore 
+# `MultipleFluxes` is internal to NumericalEarth, once we detach completely and restore
 # real salinity fluxes, we will add `MultipleFluxes` that follows this path
 flux_field(func::Function) = func.flux_field
 

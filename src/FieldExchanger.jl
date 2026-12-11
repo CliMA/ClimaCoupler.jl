@@ -561,7 +561,7 @@ end
 
 Import the land runoff into the coupler as `csf.F_runoff`, a freshwater flux per unit
 ocean area [kg m⁻² s⁻¹], negative into the ocean. The total runoff over land,
-`∫ runoff × land_area_fraction dA`, is (for now) spread uniformly over the ocean surface 
+`∫ runoff × land_area_fraction dA`, is (for now) spread uniformly over the ocean surface
 (open water and sea ice), `∫ (1 - land_area_fraction) dA`.
 
 Does nothing unless the ocean model added `F_runoff` to the coupler fields and the

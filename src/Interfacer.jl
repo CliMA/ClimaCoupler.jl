@@ -827,6 +827,15 @@ AtmosSimulation(::Val{model_type}; kwargs...) where {model_type} =
     error("Unknown atmosphere model type: $model_type. Valid options are: :climaatmos")
 
 """
+    default_parameter_files(::Val{model_type})
+
+Return the default parameter TOML files for the component model `model_type`.
+Defaults to `String[]`; component extensions specialize this for models with
+package-bundled default parameter files.
+"""
+default_parameter_files(::Val) = String[]
+
+"""
     boundary_space(sim::CoupledSimulation)
 
 Return the `ClimaCore.Field` over which the exchange fields are defined.

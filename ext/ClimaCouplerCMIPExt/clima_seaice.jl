@@ -855,7 +855,7 @@ function FieldExchanger.update_sim!(sim::ClimaSeaIceSimulation, csf)
             ℵ .* (-(1 .- α) .* remapped_SW_d .- ϵ .* remapped_LW_d)
     end
 
-    # Snow precipitation drives snow accumulation (sign flip: downward atmospheric mass 
+    # Snow precipitation drives snow accumulation (sign flip: downward atmospheric mass
     # flux to positive `snowfall`).
     snowfall = sim.ice.model.snowfall
     if snowfall isa OC.Field

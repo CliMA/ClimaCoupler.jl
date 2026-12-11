@@ -28,7 +28,7 @@ mkpath(output_dir)
 # Remove first 3 months of each run as spinup
 const SPINUP_MONTHS = 3
 # Radiative forcing for a doubling of CO2, derived from the simplified
-# expression in Table 3 of Myhre et al. (1998, doi:10.1029/98GL01908): 
+# expression in Table 3 of Myhre et al. (1998, doi:10.1029/98GL01908):
 # ΔF = 5.35·ln(C/C₀) which gives 5.35·ln(2) ≈ 3.71 W m⁻²
 const ERF_2xCO2 = 3.7  # W m⁻²
 # SST perturbation applied in the p2k run
@@ -75,7 +75,7 @@ delta_toa = delta_rsut_global + delta_rlut_global
 @info "delta_toa = $(round(delta_toa, digits = 3)) W m⁻²"
 
 # Climate feedback parameter λ = delta_toa / delta_sst
-# ECS ≈ ERF_2xCO2 / λ 
+# ECS ≈ ERF_2xCO2 / λ
 λ = delta_toa / DELTA_SST
 ecs_estimate = ERF_2xCO2 / λ
 

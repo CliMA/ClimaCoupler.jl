@@ -198,9 +198,9 @@ end
 """
     save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin])
 
-Save the computed `sypd`, `walltime_per_coupling_step`, and memory usage to text files 
-in the `artifacts` directory. `t_timed_start` is the simulated time (in seconds) at which 
-the timed portion of the run began (see the `precompile` flag in [run!](@ref)). 
+Save the computed `sypd`, `walltime_per_coupling_step`, and memory usage to text files
+in the `artifacts` directory. `t_timed_start` is the simulated time (in seconds) at which
+the timed portion of the run began (see the `precompile` flag in [run!](@ref)).
 """
 function save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin])
     if ClimaComms.iamroot(ClimaComms.context(cs))
@@ -269,6 +269,26 @@ function boundary_fields(FT, domain_type, atmos_sim, comms_ctx, column_latlon)
     initial_T = CC.Fields.zeros(boundary_space)
     initial_T .= Interfacer.get_field(boundary_space, atmos_sim, Val(:air_temperature))
     return (; boundary_space, surface_elevation, atmos_h, initial_T)
+end
+
+"""
+    build_coupled_param_dict(FT, default_files, override_files = String[])
+
+Build the shared `ClimaParams.ParamDict` for a coupled simulation.
+
+Parameters are layered from lowest to highest priority: ClimaParams defaults,
+component defaults in `default_files` (duplicates error), then `override_files`
+in the order given.
+"""
+function build_coupled_param_dict(
+    ::Type{FT},
+    default_files,
+    override_files = String[],
+) where {FT}
+    defaults =
+        CP.create_toml_dict(FT; override_file = CP.merge_toml_files(default_files)).data
+    override_file = CP.merge_toml_files(override_files; override = true)
+    return CP.create_toml_dict(FT; override_file, default_file = defaults)
 end
 
 function Interfacer.CoupledSimulation(config_dict::AbstractDict)
@@ -342,8 +362,21 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         scm_surface_type,
     ) = Input.get_coupler_args(config_dict)
 
-    override_file = CP.merge_toml_files(parameter_files; override = true)
-    coupled_param_dict = CP.create_toml_dict(FT; override_file)
+    # ClimaParams defaults < ClimaAtmos and ClimaLand defaults < `coupler_toml`
+    atmos_toml = get(config_dict, "toml", nothing)
+    (isnothing(atmos_toml) || isempty(atmos_toml)) || error(
+        "Atmosphere `toml` is not supported in coupled runs; use `coupler_toml` instead.",
+    )
+    default_files = reduce(
+        vcat,
+        Interfacer.default_parameter_files.((
+            Val(:climaatmos),
+            land_model,
+            ocean_model,
+            ice_model,
+        )),
+    )
+    coupled_param_dict = build_coupled_param_dict(FT, default_files, parameter_files)
     thermo_params = TDP.ThermodynamicsParameters(coupled_param_dict)
 
     dir_paths = Utilities.setup_output_dirs(

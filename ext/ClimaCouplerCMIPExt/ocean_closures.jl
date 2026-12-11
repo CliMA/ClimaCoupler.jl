@@ -26,9 +26,9 @@ end
 """
     simplified_ocean_closure(FT=Oceananigans.defaults.FloatType)
 
-A minimal closure for coarse vertical grids and for testing. 
+A minimal closure for coarse vertical grids and for testing.
 Uses `ConvectiveAdjustmentVerticalDiffusivity` with a background
-vertical diffusivity and viscosity, avoiding the large parameter space of 
+vertical diffusivity and viscosity, avoiding the large parameter space of
 CATKE + Gent-McWilliams + biharmonic closures.
 """
 function simplified_ocean_closure(FT = OC.defaults.FloatType)

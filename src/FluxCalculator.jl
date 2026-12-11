@@ -480,7 +480,12 @@ NVTX.@annotate function compute_surface_fluxes!(
         0, # q_ice
     )
 
-    csf.scalar_temp2 .= TD.q_vap_saturation.(thermo_params, T_sfc, ρ_sfc, 0, 0)
+    # Ocean (`:coare3`) surfaces are seawater.
+    if Interfacer.get_field(sim, Val(:roughness_model)) === :coare3
+        csf.scalar_temp2 .= TD.q_vap_saturation_seawater.(thermo_params, T_sfc, ρ_sfc)
+    else
+        csf.scalar_temp2 .= TD.q_vap_saturation.(thermo_params, T_sfc, ρ_sfc, 0, 0)
+    end
     q_sfc = csf.scalar_temp2
 
     # Set SurfaceFluxConfig containing models for roughness and gustiness

@@ -4,6 +4,15 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Seawater saturation specific humidity over ocean
+The surface specific humidity over ocean (`:coare3` roughness) surfaces is
+`Thermodynamics.q_vap_saturation_seawater`: the saturation specific humidity over liquid water
+times the mole fraction of water in seawater (the ClimaParams parameter
+`mole_fraction_of_water_in_seawater`, 0.98), for the lowering of the saturation vapor pressure
+by sea salt (Raoult's law), as in the ClimaOcean OMIP configuration. It uses the saturation
+vapor pressure over liquid water below 0 °C too. The latent heat flux over ocean is lower for
+the same atmospheric and surface state.
+
 #### Add land runoff to the ocean
 `FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
 subsurface) over the land area each coupling step and spreads it uniformly over the ocean
@@ -58,6 +67,15 @@ follows rather than summing them.
 #### Average ClimaAtmos precipitation over the atmosphere steps of a coupling step
 The `liquid_precipitation` and `snow_precipitation` that `ClimaAtmosSimulation` passes to the surfaces
 are the mean over the atmosphere steps taken in one coupling step, not just the last value.
+
+#### Component parameter defaults (behavior change)
+All components now share one set of parameters: ClimaParams defaults, then ClimaAtmos
+and ClimaLand defaults (overlapping names error), then `coupler_toml`.
+- Land: ClimaLand's default parameters now take precedence over ClimaParams defaults, which
+  changes land physics.
+- Atmosphere: ClimaAtmos's `toml/default_parameters.toml` is now included in the shared
+  defaults. Setting `toml` in an atmosphere config file is
+  no longer supported; use `coupler_toml` instead.
 
 #### Use `update_constrain_state_every: "step"` for 0M ProgEDMF
 `config/atmos_configs/climaatmos_progedmf.yml` sets `update_constrain_state_every: "step"` (the previous
@@ -151,8 +169,8 @@ New `ocean_float_type` (`Float64` by default) and `ocean_vertical_levels` (60 by
 Oceananigans float type and number of levels.
 
 #### Reflect diffuse shortwave with the diffuse albedo over the Oceananigans ocean
-The ocean now imports the diffuse shortwave as the coupler field `SW_d_diffuse`, averaged with the 
-other radiation when the ocean steps more slowly than the coupler. Coupler checkpoints written before 
+The ocean now imports the diffuse shortwave as the coupler field `SW_d_diffuse`, averaged with the
+other radiation when the ocean steps more slowly than the coupler. Coupler checkpoints written before
 this change have no `SW_d_diffuse` and cannot be restored.
 
 #### Separate output interval for 3D ocean diagnostics

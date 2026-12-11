@@ -2,7 +2,7 @@
 
 julia_version = "1.10.14"
 manifest_format = "2.0"
-project_hash = "dbb04631463d374bda07d4e940251877b29ec728"
+project_hash = "1a3079b173f12a260247d5aea3f9fc5f0e5aeb44"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -563,9 +563,9 @@ version = "1.16.0"
 
 [[deps.ClimaParams]]
 deps = ["Dates", "Preferences", "TOML"]
-git-tree-sha1 = "398d79d966588a6a57b3af61bb399be949b01ad5"
+git-tree-sha1 = "c1e95c7e1a8ecb31002b847dddd2ca3f7f99dcbd"
 uuid = "5c42b081-d73a-476f-9059-fd94b934656c"
-version = "1.3.14"
+version = "1.3.15"
 
 [[deps.ClimaSeaIce]]
 deps = ["Adapt", "JLD2", "KernelAbstractions", "Oceananigans", "RootSolvers", "SeawaterPolynomials"]
@@ -3005,10 +3005,10 @@ uuid = "b718987f-49a8-5099-9789-dcd902bef87d"
 version = "1.0.2"
 
 [[deps.Thermodynamics]]
-deps = ["ClimaParams", "ForwardDiff", "Random", "RootSolvers"]
-git-tree-sha1 = "cb6e9876cf75fab1fdef5aea550f387f17d0367d"
+deps = ["ClimaParams", "RootSolvers"]
+git-tree-sha1 = "a1dba2f84d1ed94566e9999f344c8ca5098be46c"
 uuid = "b60c26fb-14c3-4610-9d3e-2d17fe7ff00c"
-version = "1.4.0"
+version = "1.5.0"
 
 [[deps.TiffImages]]
 deps = ["CodecZstd", "ColorTypes", "DataStructures", "DocStringExtensions", "FileIO", "FixedPointNumbers", "IndirectArrays", "Inflate", "Mmap", "OffsetArrays", "PkgVersion", "PrecompileTools", "ProgressMeter", "SIMD", "UUIDs"]

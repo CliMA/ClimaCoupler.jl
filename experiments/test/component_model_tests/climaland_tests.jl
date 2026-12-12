@@ -194,6 +194,21 @@ end
     @test !any(isnan, coupler_fields.F_sh)
     @test !any(isnan, coupler_fields.F_turb_moisture)
 
+    # Check that cached land screen-level values match ClimaLand's diagnostics
+    # and populate the coupler fields via `add_screen_level_values!`.
+    (; u, p, t) = land_sim.integrator
+    ref_t2m = CL.Diagnostics.compute_t2m!(nothing, u, p, t, land_sim.model)
+    ref_q2m = CL.Diagnostics.compute_q2m!(nothing, u, p, t, land_sim.model)
+    @test parent(land_sim.T_2m) == parent(ref_t2m)
+    @test parent(land_sim.q_2m) == parent(ref_q2m)
+    fill!(coupler_fields.T_2m, 0)
+    fill!(coupler_fields.q_2m, 0)
+    FluxCalculator.add_screen_level_values!(coupler_fields, land_sim)
+    @test parent(coupler_fields.T_2m) == parent(land_sim.T_2m)
+    @test parent(coupler_fields.q_2m) == parent(land_sim.q_2m)
+    @test all(isfinite, parent(coupler_fields.T_2m))
+    @test all(isfinite, parent(coupler_fields.q_2m))
+
     # Check that drivers in cache got updated
     for driver in propertynames(land_sim.integrator.p.drivers)
         # Snow and liquid precipitation are zero with this setup

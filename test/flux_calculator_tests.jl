@@ -229,6 +229,13 @@ for FT in (Float32, Float64)
         @test fields.F_lh ≈ fluxes_expected.F_lh
         @test fields.F_sh ≈ fluxes_expected.F_sh
         @test fields.F_turb_moisture ≈ fluxes_expected.F_turb_moisture
+
+        # The screen-level values are those of the SurfaceFluxes profiles,
+        # area-weighted over the two surfaces like the fluxes.
+        @test fields.T_2m ≈ fluxes_expected.T_2m
+        @test fields.q_2m ≈ fluxes_expected.q_2m
+        @test all(isfinite, parent(fields.T_2m))
+        @test all(isfinite, parent(fields.q_2m))
     end
 
     @testset "get_surface_params for FT=$FT" begin
@@ -679,4 +686,117 @@ FluxCalculator.ocean_seaice_fluxes!(::SteppingOcean, ice_sim::CountingSeaIce) =
     ocean_sim.integrator = (; t = 600.0, dt = 600.0)
     FluxCalculator.ocean_seaice_fluxes!(cs)
     @test ice_sim.call_count[] == 1
+end
+
+@testset "screen-level values for FT=$FT" for FT in (Float32, Float64)
+    params = SurfaceFluxesParameters(FT, UF.BusingerParams)
+    thermo_params = SF.Parameters.thermodynamics_params(params)
+    Δz, ρ_int, q_tot = FT(15), FT(1.2), FT(0.01)
+
+    # `get_surface_fluxes` returns the values of the profiles of its solve.
+    for (T_int, T_sfc, U) in ((295, 300, 8), (300, 300.5, 5), (290, 285, 6))
+        T_int, T_sfc, U = FT(T_int), FT(T_sfc), FT(U)
+        ρ_sfc = SF.surface_density(params, T_int, ρ_int, T_sfc, Δz, q_tot, 0, 0)
+        q_sfc = TD.q_vap_saturation(thermo_params, T_sfc, ρ_sfc, 0, 0)
+        config = SF.SurfaceFluxConfig(
+            SF.ConstantRoughnessParams(FT(1e-3), FT(1e-3)),
+            SF.ConstantGustinessSpec(FT(1)),
+        )
+        uv = StaticArrays.SVector(U, FT(0))
+        out = FluxCalculator.get_surface_fluxes(
+            params,
+            uv,
+            T_int,
+            q_tot,
+            FT(0),
+            FT(0),
+            ρ_int,
+            Δz,
+            zero(uv),
+            T_sfc,
+            q_sfc,
+            FT(0),
+            FT(0),
+            config,
+        )
+        inputs = SF.build_surface_flux_inputs(
+            T_int,
+            q_tot,
+            FT(0),
+            FT(0),
+            ρ_int,
+            T_sfc,
+            q_sfc,
+            FT(0),
+            Δz,
+            FT(0),
+            uv,
+            zero(uv),
+            config,
+            nothing,
+            SF.FluxSpecs{FT}(),
+            nothing,
+            nothing,
+        )
+        sc = SF.surface_fluxes(params, inputs)
+        ref = SF.screen_level_values(params, sc, inputs, 2, 10)
+        @test out.T_2m === ref.T
+        @test out.q_2m === ref.q
+        @test out.F_sh == sc.shf
+        # The 2 m values lie between the surface and lowest-level values.
+        @test min(T_sfc, T_int) - 1 < out.T_2m < max(T_sfc, T_int) + 1
+        @test min(q_sfc, q_tot) <= out.q_2m <= max(q_sfc, q_tot)
+    end
+
+    # The values of a surface are added weighted by its area fraction, and
+    # NaN where the area fraction is zero adds nothing.
+    space = CC.CommonSpaces.CubedSphereSpace(
+        FT;
+        radius = FT(6.371e6),
+        n_quad_points = 2,
+        h_elem = 2,
+    )
+    csf = Interfacer.init_coupler_fields(FT, Interfacer.default_coupler_fields(), space)
+    csf.T_2m .= 1
+    area_fraction = CC.Fields.ones(space) ./ 4
+    T_2m = CC.Fields.ones(space) .* 300
+    q_2m = CC.Fields.ones(space) .* FT(0.01)
+    FluxCalculator.add_screen_level_values!(csf, area_fraction, T_2m, q_2m)
+    @test all(parent(csf.T_2m) .≈ 76)
+    @test all(parent(csf.q_2m) .≈ FT(0.0025))
+    area_fraction .= 0
+    T_2m .= NaN
+    q_2m .= NaN
+    FluxCalculator.add_screen_level_values!(csf, area_fraction, T_2m, q_2m)
+    @test all(parent(csf.T_2m) .≈ 76)
+    @test all(parent(csf.q_2m) .≈ FT(0.0025))
+end
+
+struct ImplicitScreenStub{F} <: Interfacer.AbstractImplicitFluxSimulation
+    area_fraction::F
+    T_2m::F
+    q_2m::F
+end
+FluxCalculator.add_screen_level_values!(csf, sim::ImplicitScreenStub) =
+    FluxCalculator.add_screen_level_values!(csf, sim.area_fraction, sim.T_2m, sim.q_2m)
+
+
+@testset "turbulent_fluxes! adds implicit-flux screen-level values" begin
+    FT = Float64
+    space = CC.CommonSpaces.CubedSphereSpace(
+        FT;
+        radius = FT(6.371e6),
+        n_quad_points = 2,
+        h_elem = 2,
+    )
+    csf = Interfacer.init_coupler_fields(FT, Interfacer.default_coupler_fields(), space)
+    stub = ImplicitScreenStub(
+        CC.Fields.ones(space) .* FT(0.4),
+        CC.Fields.ones(space) .* FT(290),
+        CC.Fields.ones(space) .* FT(0.01),
+    )
+    model_sims = (; atmos_sim = TestAtmos((; FT), [], []), land_sim = stub)
+    FluxCalculator.turbulent_fluxes!(csf, model_sims, nothing)
+    @test all(parent(csf.T_2m) .≈ FT(116))
+    @test all(parent(csf.q_2m) .≈ FT(0.004))
 end

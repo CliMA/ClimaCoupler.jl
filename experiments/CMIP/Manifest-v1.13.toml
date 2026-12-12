@@ -597,10 +597,10 @@ weakdeps = ["CUDA"]
 
 [[deps.ClimaLand]]
 deps = ["ClimaComms", "ClimaCore", "ClimaDiagnostics", "ClimaParams", "ClimaTimeSteppers", "ClimaUtilities", "Dates", "DocStringExtensions", "Insolation", "Interpolations", "LazyArtifacts", "LazyBroadcast", "LinearAlgebra", "NCDatasets", "NVTX", "RootSolvers", "StaticArrays", "SurfaceFluxes", "Thermodynamics"]
-git-tree-sha1 = "7de12b39b3ae1617d53eed6c74aaf96e6adf0853"
+git-tree-sha1 = "3b5abe63748390044dc03bb2820481e4da9b8e0a"
 registries = "General"
 uuid = "08f4d4ce-cf43-44bb-ad95-9d2d5f413532"
-version = "1.17.0"
+version = "1.17.1"
 
     [deps.ClimaLand.extensions]
     ConstrainedNeuralModelExt = ["Adapt", "Flux", "JLD2", "InteractiveUtils"]

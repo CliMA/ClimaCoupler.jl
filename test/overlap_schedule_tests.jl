@@ -182,11 +182,13 @@ function FluxCalculator.compute_surface_fluxes!(
 )
     sim.ncalls += 1
     csf.F_sh .+= sim.contribution
+    csf.T_2m .+= 100 * sim.contribution
+    csf.q_2m .+= 0.001 * sim.contribution
     return nothing
 end
 
 @testset "overlapped surfaces are skipped while frozen" begin
-    names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture)
+    names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture, :T_2m, :q_2m)
     names = (names..., map(Interfacer.slow_cache_name, names)...)
     csf = NamedTuple{names}(Tuple(zeros(3) for _ in names))
 
@@ -198,16 +200,22 @@ end
     FluxCalculator.turbulent_fluxes!(csf, sims, nothing; slow_frozen = false)
     @test (ocean.ncalls, land.ncalls) == (1, 1)
     @test all(csf.F_sh .== 7.0)
+    @test all(csf.T_2m .== 700.0)
+    @test all(csf.q_2m .≈ 0.007)
 
     # Frozen: the overlapped surface is not called, and its cached share still
     # reaches the total.
     FluxCalculator.turbulent_fluxes!(csf, sims, nothing; slow_frozen = true)
     @test (ocean.ncalls, land.ncalls) == (1, 2)
     @test all(csf.F_sh .== 7.0)
+    @test all(csf.T_2m .== 700.0)
+    @test all(csf.q_2m .≈ 0.007)
 
     # After the join the overlapped surface is read again.
     ocean.contribution = 3.0
     FluxCalculator.turbulent_fluxes!(csf, sims, nothing; slow_frozen = false)
     @test ocean.ncalls == 2
     @test all(csf.F_sh .== 8.0)
+    @test all(csf.T_2m .== 800.0)
+    @test all(csf.q_2m .≈ 0.008)
 end

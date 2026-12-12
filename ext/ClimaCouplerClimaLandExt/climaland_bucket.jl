@@ -2,7 +2,7 @@
 ### Functions required by ClimaCoupler.jl for a AbstractSurfaceSimulation
 ###
 """
-    BucketSimulation{M, I, A, FB, OW}
+    BucketSimulation{M, I, A, FB, SB, OW}
 
 The bucket model simulation object.
 
@@ -10,23 +10,32 @@ It contains the following objects:
 - `model::M`: The `ClimaLand.Bucket.BucketModel`.
 - `integrator::I`: The integrator used in timestepping this model.
 - `area_fraction::A`: A ClimaCore Field on the boundary space representing the surface area fraction of this component model.
-- `flux_buffer::FB`: A ClimaCore Field of NamedTuples on the bucket surface space, used as a
-    scratch space to hold the turbulent fluxes computed at each coupling step when using
-    flux accumulation. This is needed because bucket fluxes are computed on the bucket's
-    surface space via `CL.turbulent_fluxes_at_a_point`.
-- `output_writer`: The diagnostic file writer.
+- `flux_buffer::FB`: A ClimaCore Field of NamedTuples on the bucket surface space holding
+    the turbulent fluxes and Monin-Obukhov profile state (`T_sfc`, `q_sfc`, `ustar`, `ζ`,
+    `Δz_eff`) from `CL.turbulent_fluxes_at_a_point` each coupling step. A bucket that steps
+    every coupling step (`dt_land <= Δt_cpl`) copies these fluxes into its cache field
+    `p.bucket.turbulent_fluxes` and steps with them. A bucket that steps less often
+    (`dt_land > Δt_cpl`) steps with the time average of the fluxes of the coupling steps
+    since its last step: its `FluxCalculator.FluxAccumulator` sums them, and pushes the
+    average into `p.bucket.turbulent_fluxes` just before the bucket steps, so between
+    bucket steps the fluxes of each coupling step stay in `flux_buffer`.
+- `screen_buffer::SB`: A ClimaCore Field of `NamedTuple{(:T, :q, :u, :g_h)}` on the bucket
+    surface space holding the output of `CL.screen_level_values`.
+- `output_writer::OW`: The diagnostic file writer.
 """
 struct BucketSimulation{
     M <: CL.Bucket.BucketModel,
     I,
     A <: CC.Fields.Field,
     FB <: CC.Fields.Field,
+    SB <: CC.Fields.Field,
     OW,
 } <: Interfacer.AbstractLandSimulation
     model::M
     integrator::I
     area_fraction::A
     flux_buffer::FB
+    screen_buffer::SB
     output_writer::OW
 end
 
@@ -200,16 +209,21 @@ function BucketSimulation(
         updateat = dt_drivers,
     )
 
-    # Scratch buffer for `turbulent_fluxes_at_a_point` output when the bucket is a slow
-    # surface, so we don't clobber the time-averaged fluxes already in
-    # `p.bucket.turbulent_fluxes`. Unused for fast buckets.
-    flux_buffer = similar(simulation._integrator.p.bucket.turbulent_fluxes)
+    # Scratch buffers for the bucket's turbulent fluxes, profile state, and
+    # screen-level values, computed from one solve per coupling step.
+    flux_names = propertynames(simulation._integrator.p.bucket.turbulent_fluxes)
+    buf_names = (flux_names..., :T_sfc, :q_sfc, :ustar, :ζ, :Δz_eff)
+    flux_buffer =
+        CC.Fields.zeros(NamedTuple{buf_names, NTuple{length(buf_names), FT}}, surface_space)
+    screen_buffer =
+        CC.Fields.zeros(NamedTuple{(:T, :q, :u, :g_h), NTuple{4, FT}}, surface_space)
 
     return BucketSimulation(
         model,
         simulation._integrator,
         area_fraction,
         flux_buffer,
+        screen_buffer,
         output_writer,
     )
 end
@@ -360,20 +374,27 @@ This function computes surface fluxes between the bucket simulation and the atmo
 The bucket computes its turbulent fluxes into its own cache fields rather than into the
 coupler fields, so we cannot use the generic `FluxCalculator.update_flux_fields!`. Instead:
 
-1. Compute the turbulent fluxes at each coupler step via `turbulent_fluxes_at_a_point` directly
-   into `bucket_dest`. For fast buckets (`dt_land <= dt_cpl`), `bucket_dest = p.bucket.turbulent_fluxes`.
-   For slow buckets, `bucket_dest = sim.flux_buffer` so we don't overwrite the time-averaged fluxes
-   already in `p.bucket.turbulent_fluxes`.
-2. Remap each component to the coupler boundary-space `sim.remapped_fluxes`, including the
-   `vapor_flux` (m/s) → `F_turb_moisture` (kg/m²/s) unit conversion. For slow buckets,
-   also add the fluxes to the accumulator, which will be sent to the bucket just before it steps.
+1. Compute the turbulent fluxes and Monin-Obukhov profile state into `sim.flux_buffer` via
+   `CL.turbulent_fluxes_at_a_point`. For a bucket that steps every coupling step
+   (`dt_land <= Δt_cpl`), copy the flux fields into `p.bucket.turbulent_fluxes`. For one
+   that steps less often, `p.bucket.turbulent_fluxes` keeps the time-averaged fluxes it
+   steps with until the accumulator pushes the next average (see `flux_buffer` in
+   `BucketSimulation`).
+2. Remap each flux component to the coupler boundary space, including the
+   `vapor_flux` (m/s) → `F_turb_moisture` (kg/m²/s) unit conversion. For a bucket that
+   steps less often than the coupler, also add the fluxes to the accumulator.
+3. Reconstruct `T_2m` and `q_2m` from the same solve into `sim.screen_buffer` via
+   `CL.screen_level_values`, remap them, and add them to `csf` with
+   `FluxCalculator.add_screen_level_values!`.
 
 # Arguments
-- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux fields: `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`.
+- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux and screen-level
+  fields: `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`, `T_2m`, `q_2m`.
 - `sim`: [BucketSimulation] the bucket simulation to compute fluxes for.
 - `atmos_sim`: [Interfacer.AbstractAtmosSimulation] the atmosphere simulation to compute fluxes with.
 - `thermo_params`: [ClimaParams.ThermodynamicParameters] the thermodynamic parameters for the simulation.
-- `accumulator`: optional `FluxAccumulator` for slow buckets; `nothing` (default) for fast buckets.
+- `accumulator`: `FluxAccumulator` for a bucket with `dt_land > Δt_cpl`; `nothing` (default)
+  for one that steps every coupling step.
 """
 function FluxCalculator.compute_surface_fluxes!(
     csf,
@@ -383,10 +404,7 @@ function FluxCalculator.compute_surface_fluxes!(
     accumulator = nothing,
 )
     Y, p, model = sim.integrator.u, sim.integrator.p, sim.model
-
-    # For fast buckets, write directly to the cache. For slow buckets, use `flux_buffer`
-    # to hold the intermediate fluxes while we accumulate them.
-    bucket_dest = isnothing(accumulator) ? p.bucket.turbulent_fluxes : sim.flux_buffer
+    buf = sim.flux_buffer
 
     coupled_atmos = sim.model.atmos
     T_sfc = CL.component_temperature(model, Y, p)
@@ -399,11 +417,10 @@ function FluxCalculator.compute_surface_fluxes!(
     update_∂T_sfc∂T = CL.get_∂T_sfc∂T_function(model, Y, p)
     update_∂q_sfc∂T = CL.get_∂q_sfc∂T_function(model, Y, p)
     earth_param_set = CL.get_earth_param_set(model)
-    momentum_fluxes = Val(CL.return_momentum_fluxes(coupled_atmos))
     gustiness = SF.ConstantGustinessSpec(coupled_atmos.gustiness)
 
-    bucket_dest .= CL.turbulent_fluxes_at_a_point.(
-        momentum_fluxes,
+    buf .= CL.turbulent_fluxes_at_a_point.(
+        Val(propertynames(buf)),
         p.drivers.P,
         p.drivers.T,
         p.drivers.q,
@@ -419,21 +436,30 @@ function FluxCalculator.compute_surface_fluxes!(
         update_∂T_sfc∂T,
         update_∂q_sfc∂T,
         gustiness,
+        SF.ReferenceAboveSurface(),
         earth_param_set,
     )
+
+    # A bucket that steps every coupling step steps with these fluxes. One that
+    # steps less often keeps the time-averaged fluxes in `p.bucket.turbulent_fluxes`
+    # until the accumulator pushes the next average.
+    if isnothing(accumulator)
+        flux_names = Val(propertynames(p.bucket.turbulent_fluxes))
+        p.bucket.turbulent_fluxes .= CL.select_fluxes.(flux_names, buf)
+    end
 
     # Per-component: remap bucket-space src into `csf.scalar_temp1`, area-mask, add the
     # area-weighted contribution to `csf.F_*`, and (slow case) also add the masked value
     # to the accumulator.
     area_fraction = Interfacer.get_field(sim, Val(:area_fraction))
 
-    Interfacer.remap!(csf.scalar_temp1, bucket_dest.lhf)
+    Interfacer.remap!(csf.scalar_temp1, buf.lhf)
     @. csf.scalar_temp1 =
         ifelse(area_fraction ≈ 0, zero(csf.scalar_temp1), csf.scalar_temp1)
     @. csf.F_lh += csf.scalar_temp1 * area_fraction
     isnothing(accumulator) || (@. accumulator.F_lh += csf.scalar_temp1)
 
-    Interfacer.remap!(csf.scalar_temp1, bucket_dest.shf)
+    Interfacer.remap!(csf.scalar_temp1, buf.shf)
     @. csf.scalar_temp1 =
         ifelse(area_fraction ≈ 0, zero(csf.scalar_temp1), csf.scalar_temp1)
     @. csf.F_sh += csf.scalar_temp1 * area_fraction
@@ -441,23 +467,47 @@ function FluxCalculator.compute_surface_fluxes!(
 
     # vapor_flux (m/s) → F_turb_moisture (kg/m²/s) unit conversion
     ρ_liq = LP.ρ_cloud_liq(sim.model.parameters.earth_param_set)
-    Interfacer.remap!(csf.scalar_temp1, bucket_dest.vapor_flux .* ρ_liq)
+    Interfacer.remap!(csf.scalar_temp1, buf.vapor_flux .* ρ_liq)
     @. csf.scalar_temp1 =
         ifelse(area_fraction ≈ 0, zero(csf.scalar_temp1), csf.scalar_temp1)
     @. csf.F_turb_moisture += csf.scalar_temp1 * area_fraction
     isnothing(accumulator) || (@. accumulator.F_turb_moisture += csf.scalar_temp1)
 
-    Interfacer.remap!(csf.scalar_temp1, bucket_dest.ρτxz)
+    Interfacer.remap!(csf.scalar_temp1, buf.ρτxz)
     @. csf.scalar_temp1 =
         ifelse(area_fraction ≈ 0, zero(csf.scalar_temp1), csf.scalar_temp1)
     @. csf.F_turb_ρτxz += csf.scalar_temp1 * area_fraction
     isnothing(accumulator) || (@. accumulator.F_turb_ρτxz += csf.scalar_temp1)
 
-    Interfacer.remap!(csf.scalar_temp1, bucket_dest.ρτyz)
+    Interfacer.remap!(csf.scalar_temp1, buf.ρτyz)
     @. csf.scalar_temp1 =
         ifelse(area_fraction ≈ 0, zero(csf.scalar_temp1), csf.scalar_temp1)
     @. csf.F_turb_ρτyz += csf.scalar_temp1 * area_fraction
     isnothing(accumulator) || (@. accumulator.F_turb_ρτyz += csf.scalar_temp1)
+
+    FT = eltype(p.drivers.T)
+    sim.screen_buffer .= CL.screen_level_values.(
+        buf.T_sfc,
+        buf.q_sfc,
+        buf.ustar,
+        buf.ζ,
+        buf.Δz_eff,
+        model.parameters.z_0m,
+        model.parameters.z_0b,
+        p.drivers.T,
+        p.drivers.q,
+        FT(FluxCalculator.SCREEN_HEIGHT),
+        FT(FluxCalculator.ANEMOMETER_HEIGHT),
+        earth_param_set,
+    )
+    Interfacer.remap!(csf.scalar_temp1, sim.screen_buffer.T)
+    Interfacer.remap!(csf.scalar_temp2, sim.screen_buffer.q)
+    FluxCalculator.add_screen_level_values!(
+        csf,
+        area_fraction,
+        csf.scalar_temp1,
+        csf.scalar_temp2,
+    )
 
     isnothing(accumulator) || (accumulator.n_steps[] += 1)
 
@@ -470,7 +520,8 @@ end
 Push the time-averaged coupler-boundary-space turbulent fluxes from a slow bucket's
 `FluxAccumulator` back into the bucket's BC fields in `p.bucket.turbulent_fluxes`. Called
 by `push_and_reset!` immediately before each bucket step. (Fast buckets skip this entirely:
-`compute_surface_fluxes!` writes directly to `p.bucket.turbulent_fluxes`.)
+`compute_surface_fluxes!` copies the fluxes from `sim.flux_buffer` into
+`p.bucket.turbulent_fluxes` directly.)
 
 Remaps each component from boundary space to bucket surface space, and applies the
 F_turb_moisture (kg/m²/s) → vapor_flux (m/s) unit conversion.

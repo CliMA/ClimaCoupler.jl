@@ -193,6 +193,9 @@ default_coupler_fields() = [
     # fields used to compute radiation in the atmosphere
     :emissivity,
     :T_sfc,
+    # screen-level (2 m) temperature and humidity from the profiles of the flux solves
+    :T_2m,
+    :q_2m,
     # fields used for water fluxes and tracking water conservation
     :P_liq,
     :P_snow,

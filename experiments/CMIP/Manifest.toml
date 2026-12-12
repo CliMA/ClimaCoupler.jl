@@ -2,7 +2,7 @@
 
 julia_version = "1.10.14"
 manifest_format = "2.0"
-project_hash = "9c85689a5c8273559e21f2f12d780ca6ca3902f5"
+project_hash = "6741c77c0003a76410b674b29a13368c16b8dd13"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -447,9 +447,9 @@ weakdeps = ["GeoMakie", "Makie"]
 
 [[deps.ClimaAtmos]]
 deps = ["Adapt", "ArgParse", "Artifacts", "ClimaComms", "ClimaCore", "ClimaDiagnostics", "ClimaInitialConditions", "ClimaInterpolations", "ClimaParams", "ClimaTimeSteppers", "ClimaUtilities", "CloudMicrophysics", "Dates", "ForwardDiff", "Insolation", "Interpolations", "JLD2", "LazyArtifacts", "LazyBroadcast", "LinearAlgebra", "Logging", "NCDatasets", "NVTX", "NullBroadcasts", "RRTMGP", "Random", "SparseMatrixColorings", "StaticArrays", "Statistics", "SurfaceFluxes", "Thermodynamics", "UnrolledUtilities", "YAML"]
-git-tree-sha1 = "f2969c9bc0eb1828f6d7495eece79644d882dc16"
+git-tree-sha1 = "261d7da4f3bc1fec0e315d7a73662093b886f7b6"
 uuid = "b2c96348-7fb7-4fe0-8da9-78d88439e717"
-version = "0.43.2"
+version = "0.43.3"
 
     [deps.ClimaAtmos.extensions]
     ClimaAtmosFlux = "Flux"
@@ -487,10 +487,10 @@ version = "0.6.13"
     Metal = "dde4c033-4e86-420c-a63e-0dd931031962"
 
 [[deps.ClimaCore]]
-deps = ["Adapt", "BandedMatrices", "BlockArrays", "ClimaComms", "ClimaInterpolations", "CubedSphere", "DataStructures", "ForwardDiff", "GaussQuadrature", "GilbertCurves", "HDF5", "InteractiveUtils", "IntervalSets", "KrylovKit", "LLVM", "LazyBroadcast", "LinearAlgebra", "MultiBroadcastFusion", "NVTX", "PkgVersion", "Random", "RootSolvers", "SparseArrays", "StaticArrays", "Statistics", "UnrolledUtilities"]
-git-tree-sha1 = "3524145996489a5d60a895caed0703cee4260275"
+deps = ["Adapt", "BandedMatrices", "BlockArrays", "ClimaComms", "ClimaInterpolations", "CubedSphere", "DataStructures", "ForwardDiff", "GaussQuadrature", "GilbertCurves", "HDF5", "InteractiveUtils", "IntervalSets", "KrylovKit", "LLVM", "LazyBroadcast", "LinearAlgebra", "NVTX", "PkgVersion", "Random", "RootSolvers", "SparseArrays", "StaticArrays", "Statistics", "UnrolledUtilities"]
+git-tree-sha1 = "095caf79e528e1af1342f26a6662696e4de6b4d2"
 uuid = "d414da3d-4745-48bb-8d80-42e94e092884"
-version = "1.1.0"
+version = "1.2.0"
 weakdeps = ["CUDA", "Krylov", "Makie", "RecipesBase"]
 
     [deps.ClimaCore.extensions]
@@ -570,15 +570,15 @@ version = "1.3.15"
 
 [[deps.ClimaSeaIce]]
 deps = ["Adapt", "JLD2", "KernelAbstractions", "Oceananigans", "RootSolvers", "SeawaterPolynomials"]
-git-tree-sha1 = "5b07f001f374b4b57d0da077d004ed86cd3915db"
+git-tree-sha1 = "15a47e10687547778ba3c59069175b149e56d3f6"
 uuid = "6ba0ff68-24e6-4315-936c-2e99227c95a4"
-version = "0.7.5"
+version = "0.7.7"
 
 [[deps.ClimaTimeSteppers]]
 deps = ["ClimaComms", "Krylov", "LinearAlgebra", "LinearOperators", "NVTX", "NullBroadcasts", "StaticArrays"]
-git-tree-sha1 = "ca0ef4055926f4cc65cd8449ae7ddf706715455b"
+git-tree-sha1 = "979e2813fd514a16f65198936cad0c215185c6a1"
 uuid = "595c0a79-7f3d-439a-bc5a-b232dc3bde79"
-version = "1.0.1"
+version = "1.1.0"
 weakdeps = ["BenchmarkTools", "CUDA", "ClimaCore", "OrderedCollections", "PrettyTables"]
 
     [deps.ClimaTimeSteppers.extensions]
@@ -587,9 +587,9 @@ weakdeps = ["BenchmarkTools", "CUDA", "ClimaCore", "OrderedCollections", "Pretty
 
 [[deps.ClimaUtilities]]
 deps = ["Artifacts", "ClimaComms", "Dates"]
-git-tree-sha1 = "b60604d645571a5b086a33cc81b8b63c82b6c652"
+git-tree-sha1 = "719142a9ac43b09435a5047ebc00a2e3800e5cbe"
 uuid = "b3f4f4ca-9299-4f7f-bd9b-81e1242a7513"
-version = "0.1.35"
+version = "0.1.36"
 
     [deps.ClimaUtilities.extensions]
     ClimaUtilitiesClimaCoreExt = "ClimaCore"
@@ -608,9 +608,9 @@ version = "0.1.35"
 
 [[deps.CloudMicrophysics]]
 deps = ["Adapt", "ClimaParams", "DocStringExtensions", "FastGaussQuadrature", "ForwardDiff", "InteractiveUtils", "LazyArtifacts", "LogExpFunctions", "RootSolvers", "SpecialFunctions", "StaticArrays", "Thermodynamics", "UnrolledUtilities"]
-git-tree-sha1 = "f1c48d9d03df80052c21f16d7616b94b9dd76109"
+git-tree-sha1 = "6fcc09cd093efcff625d63186d4dde7e5f7f9fab"
 uuid = "6a9e3e04-43cd-43ba-94b9-e8782df3c71b"
-version = "0.51.1"
+version = "0.51.2"
 
     [deps.CloudMicrophysics.extensions]
     EmulatorModelsExt = ["DataFrames", "MLJ"]
@@ -2072,15 +2072,6 @@ git-tree-sha1 = "283bf85d4a767481dd924dff0eee1735e95f449e"
 uuid = "46d2c3a1-f734-5fdb-9937-b9b9aeba4221"
 version = "0.2.7"
 
-[[deps.MultiBroadcastFusion]]
-git-tree-sha1 = "bdbbad5375a802f983bd3ad4a68e091e6297f90b"
-uuid = "c3c07f87-98de-43f2-a76f-835b330b2cbb"
-version = "0.3.5"
-weakdeps = ["Adapt", "CUDA"]
-
-    [deps.MultiBroadcastFusion.extensions]
-    MultiBroadcastFusionCUDAExt = ["CUDA", "Adapt"]
-
 [[deps.MutableArithmetics]]
 deps = ["LinearAlgebra", "SparseArrays", "Test"]
 git-tree-sha1 = "db638928bb675154001261c56b2a55bc65b42208"
@@ -2513,9 +2504,9 @@ uuid = "3fa0cd96-eef1-5676-8a61-b3b8758bbffb"
 
 [[deps.RRTMGP]]
 deps = ["Adapt", "Artifacts", "ClimaComms", "PrecompileTools", "Serialization"]
-git-tree-sha1 = "367b7f11506c796f4baaa2d5ce5413777de06cdc"
+git-tree-sha1 = "25bd397fb121bbb1d061463f9b318a9a9efa9bd4"
 uuid = "a01a1ee8-cea4-48fc-987c-fc7878d79da1"
-version = "1.2.0"
+version = "1.3.0"
 weakdeps = ["CUDA", "ClimaParams", "NCDatasets"]
 
     [deps.RRTMGP.extensions]

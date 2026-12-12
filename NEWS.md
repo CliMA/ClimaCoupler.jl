@@ -4,6 +4,12 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Require ClimaCore 1.2
+The exchange-grid fluxes use ClimaCore's weighted DSS (`Utilities.apply_dss!`) instead of a
+scalar version built on ClimaCore's internal DSS functions, which ClimaCore 1.2 removes. The
+weighted DSS of ClimaCore 1.2 reads no local geometry for scalar fields, so the compat entries
+require ClimaCore 1.2.
+
 #### Checkpoint every model cache with `CacheIterator`
 The caches of the land, prescribed ocean, and prescribed sea-ice simulations are checkpointed
 object by object with `Checkpointer.CacheIterator`, as the atmosphere cache already was, instead

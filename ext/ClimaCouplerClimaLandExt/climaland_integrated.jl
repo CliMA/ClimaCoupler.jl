@@ -286,17 +286,15 @@ Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:roughness_model}) = :const
     Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:runoff})
 
 Return the total (surface plus subsurface) soil runoff as a liquid water mass flux
-[kg m⁻² s⁻¹]. Only `TOPMODELRunoff` is supported. The result is stored in the land
-cache's `scratch1`, which land updates overwrite.
+[kg m⁻² s⁻¹]. The result is stored in the land cache's `scratch1`, which land
+updates overwrite.
 """
 function Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:runoff})
     (; u, p) = sim.integrator
     (; parameters, boundary_conditions) = sim.model.soil
     ρ_liq = LP.ρ_cloud_liq(parameters.earth_param_set)
-    runoff_model = boundary_conditions.top.runoff
-    surface_runoff = CL.Soil.Runoff.get_surface_runoff(runoff_model, u, p)
-    subsurface_runoff = CL.Soil.Runoff.get_subsurface_runoff(runoff_model, u, p)
-    @. p.scratch1 = ρ_liq * (surface_runoff + subsurface_runoff)
+    runoff = CL.Soil.Runoff.get_total_runoff(boundary_conditions.top.runoff, u, p)
+    p.scratch1 .= ρ_liq .* runoff
     return p.scratch1
 end
 

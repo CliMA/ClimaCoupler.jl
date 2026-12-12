@@ -251,6 +251,10 @@ function argparse_settings()
         help = "Boolean flag to indicate whether to use integrated land initial conditions from spun up state [`true` (default), `false`]"
         arg_type = Bool
         default = false
+        "--era5_land_psi_match_frac"
+        help = "Blend weight in [0, 1] for bounded HTESSEL-to-vanGenuchten matric-potential matching of ERA5-Land soil moisture and canopy-water equilibration to root-zone soil pressure head [`0.0` (default)]"
+        arg_type = Float64
+        default = 0.0
         "--lai_source"
         help = "Source for leaf area index data. [`modis_monthly` (default), `modis_monthly_climatology`]"
         arg_type = String
@@ -605,6 +609,9 @@ function get_coupler_args(config_dict::Dict)
     land_model = Val(Symbol(config_dict["land_model"]))
     use_land_diagnostics = config_dict["use_land_diagnostics"]
     land_spun_up_ic = config_dict["land_spun_up_ic"]
+    era5_land_psi_match_frac = _validate_era5_land_psi_match_frac(
+        get(config_dict, "era5_land_psi_match_frac", 0.0),
+    )
     lai_source = config_dict["lai_source"]
     bucket_albedo_type = config_dict["bucket_albedo_type"]
     bucket_initial_condition = config_dict["bucket_initial_condition"]
@@ -704,6 +711,7 @@ function get_coupler_args(config_dict::Dict)
         output_dir_root,
         land_model,
         land_spun_up_ic,
+        era5_land_psi_match_frac,
         lai_source,
         use_land_diagnostics,
         land_diagnostics_period,
@@ -737,6 +745,28 @@ function get_coupler_args(config_dict::Dict)
 end
 
 ### Helper functions used in argument parsing ###
+
+"""
+    _validate_era5_land_psi_match_frac(val) -> Float64
+
+Validate that `val` is a non-boolean, finite real number in `[0, 1]`, throwing
+`ArgumentError` otherwise. Return `val` as a `Float64` with `-0.0` normalized to
+`0.0`.
+"""
+function _validate_era5_land_psi_match_frac(val)
+    if val isa Real && !(val isa Bool)
+        frac = Float64(val)
+        if isfinite(frac) && 0.0 <= frac <= 1.0
+            return iszero(frac) ? 0.0 : frac
+        end
+    end
+    throw(
+        ArgumentError(
+            "era5_land_psi_match_frac must be a finite number in [0, 1]; " *
+            "got $(repr(val))",
+        ),
+    )
+end
 
 """
     get_diag_period(t_start, t_end)

@@ -4,6 +4,14 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Optional ERA5-Land matric-potential matching for integrated land ICs
+Added `--era5_land_psi_match_frac` (`0.0` by default, validated as a finite
+number in `[0, 1]`) and `era5_land_psi_match_frac` on `ClimaLandSimulation`,
+forwarding `psi_match_frac` to
+`ClimaLand.Simulations.make_set_initial_state_from_era5land` only when
+positive so default-off runs retain the raw-`swvl` call
+([#2274](https://github.com/CliMA/ClimaCoupler.jl/pull/2274)).
+
 #### Checkpoint every model cache with `CacheIterator`
 The caches of the land, prescribed ocean, and prescribed sea-ice simulations are checkpointed
 object by object with `Checkpointer.CacheIterator`, as the atmosphere cache already was, instead

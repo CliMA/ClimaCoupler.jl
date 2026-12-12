@@ -169,6 +169,14 @@ and snow sub-models. This is the recommended land model for high-fidelity simula
   - Snow: snow water equivalent, snow liquid water, energy
 - **Spatial discretization**: finite difference, independent columns on the sphere
 - **Time stepping**: mixed implicit/explicit (IMEX) additive Runge–Kutta
+- **ERA5-Land initialization**: when `land_spun_up_ic = false` and
+  `era5_initial_condition_dir` is set, the initial state is read via
+  `ClimaLand.Simulations.make_set_initial_state_from_era5land`. Setting
+  `era5_land_psi_match_frac` in `(0, 1]` forwards `psi_match_frac` to blend
+  ERA5-Land `swvl` toward bounded HTESSEL-to-`vanGenuchten`
+  matric-potential-matched soil moisture and canopy water toward equilibrium
+  with the root-zone soil pressure head; the default `0.0` omits the keyword
+  and keeps the raw-`swvl` initialization.
 
 For full model equations and further documentation, see the
 [ClimaLand.jl documentation](https://clima.github.io/ClimaLand.jl/stable/).

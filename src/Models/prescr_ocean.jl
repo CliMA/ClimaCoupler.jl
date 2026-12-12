@@ -31,6 +31,9 @@ The cache is expected to contain the following variables:
 - `area_fraction` (fraction of the grid cell covered by the ocean)
 - `phase` (phase of the water used to calculate surface humidity)
 - `thermo_params` (thermodynamic parameters)
+- `insolation_params` (insolation parameters from `coupled_param_dict`)
+- `albedo_model` (cached `ClimaAtmos.RegressionFunctionAlbedo`, or `nothing`
+  when `ClimaAtmos` is not loaded)
 - `SST_timevaryinginput` (TimeVaryingInput object containing SST data)
 - `t` (the current time)
 - `coare3_roughness_params` (COARE3 roughness params Field, allocated once for reuse)
@@ -71,6 +74,13 @@ and reading in prescribed SST data.
 - `beta`: Beta parameter (default: `FT(1)`)
 - `α_direct_val`: Direct albedo value (default: `FT(0.06)`)
 - `α_diffuse_val`: Diffuse albedo value (default: `FT(0.06)`)
+- `ocean_subsurface_reflectance`: Dimensionless subsurface volume reflectance
+  `R_sub` `[-]` in `[0, 1]` for `ClimaAtmos.RegressionFunctionAlbedo` (default:
+  `nothing`, throwing `ArgumentError` if outside `[0, 1]`, non-finite, or
+  boolean). Resolution precedence: explicit keyword argument, then
+  `coupled_param_dict["ocean_subsurface_reflectance"]` when present in
+  `coupled_param_dict.override_dict` (e.g., via `coupler_toml`), then
+  `FT(0.007)`.
 - `sst_path::Union{Nothing, String}`: Path to SST data file (default: `nothing`)
 - `sst_adjustment`: Adjustment to add to SST after conversion to Kelvin (default: `FT(0)`)
 
@@ -89,10 +99,16 @@ function PrescribedOceanSimulation(
     z0b = FT(5.8e-5),
     α_direct_val = FT(0.06),
     α_diffuse_val = FT(0.06),
+    ocean_subsurface_reflectance = nothing,
     sst_path::Union{Nothing, String} = nothing,
     sst_adjustment = FT(0),
     extra_kwargs...,
 ) where {FT}
+    R_sub = _resolve_ocean_subsurface_reflectance(
+        FT,
+        ocean_subsurface_reflectance,
+        coupled_param_dict,
+    )
     # Read in initial SST data
     sst_data =
         isnothing(sst_path) ?
@@ -133,6 +149,9 @@ function PrescribedOceanSimulation(
     coare3_roughness_params = CC.Fields.Field(SF.COARE3RoughnessParams{FT}, boundary_space)
     coare3_roughness_params .= SF.COARE3RoughnessParams{FT}()
 
+    insolation_params = Insolation.Parameters.InsolationParameters(coupled_param_dict)
+    albedo_model = ocean_albedo_model(FT, R_sub)
+
     # Create the cache
     cache = (;
         T_sfc = SST_init,
@@ -145,6 +164,8 @@ function PrescribedOceanSimulation(
         area_fraction = ones(boundary_space),
         phase = TD.Liquid(),
         thermo_params,
+        insolation_params,
+        albedo_model,
         SST_timevaryinginput,
         SST_schedule,
         start_date,
@@ -153,6 +174,38 @@ function PrescribedOceanSimulation(
     )
     return PrescribedOceanSimulation(cache)
 end
+
+function _resolve_ocean_subsurface_reflectance(
+    ::Type{FT},
+    ocean_subsurface_reflectance,
+    coupled_param_dict,
+) where {FT}
+    raw = if !isnothing(ocean_subsurface_reflectance)
+        ocean_subsurface_reflectance
+    elseif hasproperty(coupled_param_dict, :override_dict) &&
+           !isnothing(coupled_param_dict.override_dict) &&
+           haskey(coupled_param_dict.override_dict, "ocean_subsurface_reflectance")
+        coupled_param_dict["ocean_subsurface_reflectance"]
+    else
+        FT(0.007)
+    end
+    (!(raw isa Bool) && raw isa Real && zero(FT) <= raw <= one(FT)) || throw(
+        ArgumentError(
+            "ocean_subsurface_reflectance must be a finite number in [0, 1]; got $raw",
+        ),
+    )
+    return FT(raw)
+end
+
+"""
+    ocean_albedo_model(::Type{FT}, R_sub::Real = FT(0.007))
+
+Return the cached ocean albedo model for `PrescribedOceanSimulation`. The base
+varargs fallback returns `nothing` when `ClimaAtmos` is not loaded;
+`ClimaCouplerClimaAtmosExt` extends this method to return
+`ClimaAtmos.RegressionFunctionAlbedo{FT}(; R_sub = FT(R_sub))`.
+"""
+ocean_albedo_model(_...) = nothing
 
 ## Extensions of Interfacer and FieldExchanger functions
 
@@ -221,7 +274,14 @@ end
 
 # Parameters and times are set by the restarted run
 function Checkpointer.get_cache_ignore(::PrescribedOceanSimulation)
-    return Set([:thermo_params, :t, :SST_schedule, :start_date])
+    return Set([
+        :thermo_params,
+        :insolation_params,
+        :albedo_model,
+        :t,
+        :SST_schedule,
+        :start_date,
+    ])
 end
 
 """

@@ -4,6 +4,19 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Ocean subsurface reflectance and zero-allocation albedo updates
+- [#2271](https://github.com/CliMA/ClimaCoupler.jl/pull/2271) **(behavior
+  change)** Enabled ocean subsurface volume reflectance (`R_sub = 0.007`
+  default, up from `0.0`, validated in `[0, 1]`) on `PrescribedOceanSimulation`
+  via `ocean_subsurface_reflectance` (explicit keyword > `coupler_toml`
+  override > `0.007`), slightly raising prescribed-ocean direct and diffuse
+  albedos. Cached `insolation_params` (from `coupled_param_dict`) and
+  `albedo_model` (via `Models.ocean_albedo_model`, extended in
+  `ClimaCouplerClimaAtmosExt` and excluded from cache checkpoints via
+  `Checkpointer.get_cache_ignore`), and fused
+  `Interfacer.set_albedos!(::PrescribedOceanSimulation, t)` into in-place,
+  zero-allocation broadcasts over `p.α_direct` and `p.α_diffuse`.
+
 #### Checkpoint every model cache with `CacheIterator`
 The caches of the land, prescribed ocean, and prescribed sea-ice simulations are checkpointed
 object by object with `Checkpointer.CacheIterator`, as the atmosphere cache already was, instead

@@ -50,7 +50,17 @@ The model includes:
 - Prescribed SST from observational data (e.g., HadISST)
 - Ocean COARE3 roughness parameterization, which accounts for the
   dynamic response of ocean surface roughness to wind speed and wave state
-- Wind-dependent albedo calculation using ClimaAtmos regression functions
+- Wind-dependent albedo calculation using `ClimaAtmos.RegressionFunctionAlbedo`
+  with dimensionless ocean subsurface volume reflectance
+  ``R_{\text{sub}} \in [0, 1]`` ([Jin et al.
+  (2011)](https://doi.org/10.1364/OE.19.026429)), evaluated as
+  ``\alpha = \alpha_s + (1 - \alpha_s) R_{\text{sub}}``, where ``\alpha_s`` is
+  the surface (Fresnel-regression) albedo at ``R_{\text{sub}} = 0``.
+  ``R_{\text{sub}}`` is resolved with precedence: explicit
+  `ocean_subsurface_reflectance` keyword argument, then a `coupler_toml`
+  override in
+  `coupled_param_dict.override_dict["ocean_subsurface_reflectance"]`, then the
+  default `0.007`.
 - Surface properties (roughness lengths, albedo) that can be updated based on
   atmospheric conditions
 
@@ -66,10 +76,17 @@ These simulation types are designed for atmospheric model evaluation and
 prediction, where realistic SSTs are needed but ocean dynamics are not the
 focus.
 
-This model requires the `ClimaCouplerClimaAtmosExt` extension to be loaded in order to use
-the wind-dependent albedo calculation, which relies on the `surface_albedo_direct` and `surface_albedo_diffuse`
-functions from the `ClimaAtmos` module.
-If the extension is not loaded, users must define their own `set_albedos!` function for the `PrescribedOceanSimulation`.
+This model requires `ClimaCouplerClimaAtmosExt` to be loaded before constructing
+`PrescribedOceanSimulation` to use the wind-dependent albedo calculation. The
+constructor caches `insolation_params` (from `coupled_param_dict`) and
+`albedo_model` (via `Models.ocean_albedo_model`, returning
+`ClimaAtmos.RegressionFunctionAlbedo{FT}(; R_sub)`), and
+`Interfacer.set_albedos!` updates `α_direct` and `α_diffuse` in place using
+`surface_albedo_direct` and `surface_albedo_diffuse` from `ClimaAtmos`. Both
+cached parameter objects are excluded from cache checkpoints via
+`Checkpointer.get_cache_ignore`. If the extension is not loaded,
+`albedo_model` is `nothing` and users must define their own `set_albedos!`
+method for `PrescribedOceanSimulation`.
 
 ## Prescribed Sea Ice Model
 

@@ -4,6 +4,14 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Hemisphere-symmetric pack and MIZ sea-ice albedo
+Updated prescribed sea-ice broadband albedo to apply the hemisphere-symmetric
+pack and marginal-ice-zone (MIZ) concentration ramp unconditionally in both
+hemispheres (`α_cold_nh = 0.78`, `α_melt_nh = 0.55`, `α_cold_sh = 0.68`,
+`α_melt_sh = 0.62`, `α_thin = 0.45`, `sic_pack = 0.85`), removing the
+`--seaice_sh_miz_albedo` / `sh_miz_albedo` option
+([#2272](https://github.com/CliMA/ClimaCoupler.jl/pull/2272)).
+
 #### Require ClimaCore 1.2
 The exchange-grid fluxes use ClimaCore's weighted DSS (`Utilities.apply_dss!`) instead of a
 scalar version built on ClimaCore's internal DSS functions, which ClimaCore 1.2 removes. The

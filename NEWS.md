@@ -4,6 +4,14 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Rewrite restart-time instantaneous diagnostics after checkpoint restore
+Added `SimOutput.refresh_restart_diagnostics!` and called it in `SimCoordinator`
+after restoring a checkpoint (and updating caches) to recompute instantaneous
+diagnostics on component integrators and the coupler handler, force-update
+pressure-level interpolation weights, and overwrite their start-time records in
+place while leaving time-reduced diagnostics unchanged
+([#2273](https://github.com/CliMA/ClimaCoupler.jl/pull/2273)).
+
 #### Require ClimaCore 1.2
 The exchange-grid fluxes use ClimaCore's weighted DSS (`Utilities.apply_dss!`) instead of a
 scalar version built on ClimaCore's internal DSS functions, which ClimaCore 1.2 removes. The

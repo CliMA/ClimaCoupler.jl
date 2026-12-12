@@ -96,8 +96,22 @@ using ClimaDiagnostics.jl.
 
 For more information about ClimaAnalysis.jl, please see that package's [documentation](https://clima.github.io/ClimaAnalysis.jl/stable/).
 
+## Restarting with instantaneous diagnostics
+
+`ClimaDiagnostics.DiagnosticsHandler` writes the first record of every
+instantaneous (non-reduced) diagnostic when it is constructed. Because
+component integrators and the coupler diagnostics handler are built before
+[`Checkpointer.restart!`](@ref) restores the checkpointed state,
+`SimCoordinator` calls [`SimOutput.refresh_restart_diagnostics!`](@ref) after
+the restart and any post-restart cache update. That call recomputes each
+instantaneous diagnostic from the restored state, cache, and start time
+(force-updating any `RealPressureLevelsMethod` interpolator weights first) and
+overwrites its start-time record in place. Time-reduced diagnostics are left
+unchanged.
+
 ### Functions
 
 ```@docs
 SimOutput.diagnostics_setup
+SimOutput.refresh_restart_diagnostics!
 ```

@@ -143,6 +143,20 @@ a checkpoint written with it, because the restart reads every coupler field,
 including the `slow_*` caches. See [Concurrent component stepping](@ref) for the
 stepping scheme.
 
+### Instantaneous diagnostics on restart
+
+Component integrators and the coupler `DiagnosticsHandler` are constructed
+before [`Checkpointer.restart!`](@ref) runs, so the first record written for
+each instantaneous diagnostic at construction time holds the configuration's
+initial condition instead of the restored state. After restoring the checkpoint
+and completing any post-restart cache initialization, `SimCoordinator` calls
+[`SimOutput.refresh_restart_diagnostics!`](@ref) to recompute those
+instantaneous diagnostics at the restart time, force-update pressure-level
+interpolation weights, and overwrite the start-time records in place (leaving
+time-reduced diagnostics untouched). Custom restart drivers that call
+[`Checkpointer.restart!`](@ref) directly should call
+[`SimOutput.refresh_restart_diagnostics!`](@ref) once caches are updated.
+
 ### Adding checkpointing to a new component model
 
 There are two ways to add checkpoint/restart support for a new component model:

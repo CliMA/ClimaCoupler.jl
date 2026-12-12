@@ -21,6 +21,7 @@ import YAML
           joinpath(pkgdir(ClimaCoupler), "config/ci_configs/amip_default.yml")
     @test parsed["FLOAT_TYPE"] == "Float64"
     @test parsed["mode_name"] == "amip"  # default value
+    @test parsed["seaice_sh_miz_albedo"] == false  # default value
 
     # Test with custom arguments
     # We use try/finally to ensure ARGS is restored even if the test fails,
@@ -28,9 +29,11 @@ import YAML
     try
         push!(ARGS, "--mode_name", "slabplanet")
         push!(ARGS, "--t_end", "1000secs")
+        push!(ARGS, "--seaice_sh_miz_albedo", "true")
         parsed = Input.parse_commandline(settings)
         @test parsed["mode_name"] == "slabplanet"
         @test parsed["t_end"] == "1000secs"
+        @test parsed["seaice_sh_miz_albedo"] == true
     finally
         empty!(ARGS)
     end
@@ -181,6 +184,14 @@ end
     config_dict["walltime_debug"] = true
     @test Input.get_coupler_args(config_dict).walltime_debug == true
     delete!(config_dict, "walltime_debug") # undo
+
+    # seaice_sh_miz_albedo defaults to false, passes true through, and falls
+    # back to false when omitted from config_dict
+    @test args.seaice_sh_miz_albedo == false
+    config_dict["seaice_sh_miz_albedo"] = true
+    @test Input.get_coupler_args(config_dict).seaice_sh_miz_albedo == true
+    delete!(config_dict, "seaice_sh_miz_albedo") # undo
+    @test Input.get_coupler_args(config_dict).seaice_sh_miz_albedo == false
 end
 
 @testset "get_diag_period" begin

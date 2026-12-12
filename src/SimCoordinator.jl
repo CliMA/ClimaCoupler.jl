@@ -355,6 +355,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         seaice_diagnostic_interval,
         seaice_diagnostic_mode,
         seaice_progress_interval,
+        seaice_sh_miz_albedo,
         land_fraction_source,
         binary_area_fraction,
         domain_type,
@@ -526,6 +527,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         domain_type,
         seaice_diagnostic_interval,
         seaice_diagnostic_mode,
+        sh_miz_albedo = seaice_sh_miz_albedo,
     )
 
     #=

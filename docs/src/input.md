@@ -199,6 +199,7 @@ specific timesteps should be specified, rather than only `dt`.
 | `--seaice_progress_interval` | String | `"never"` | `"Nsecs"`, `"Nmins"`, `"Nhours"`, `"Ndays"`, `"Nmonths"`, `"never"` | Time interval for printing sea-ice progress information (ClimaSeaIce only). Set to `"never"` to disable. |
 | `--seaice_diagnostic_interval` | String | `"1days"` | `"Nsecs"`, `"Nmins"`, `"Nhours"`, `"Ndays"`, `"Nmonths"` | Time interval between sea-ice diagnostic outputs (ClimaSeaIce only) |
 | `--seaice_diagnostic_mode` | String | `"average"` | `average`, `instantaneous` | Reduction mode for sea-ice diagnostic outputs. `average` uses `AveragedTimeInterval`, `instantaneous` uses `TimeInterval` |
+| `--seaice_sh_miz_albedo` | Bool | `false` | `true`, `false` | Enable the Southern Hemisphere [Brandt et al. (2005)](https://doi.org/10.1175/JCLI3489.1) broadband pack and marginal-ice-zone (MIZ) thin-ice albedo ramp for prescribed sea ice. The MIZ concentration ramp activates when `--binary_area_fraction` is `false` (as in AMIP runs); with default `binary_area_fraction = true`, `c_eff` is binary (`{0, 1}`). |
 
 
 #### Ocean model specific

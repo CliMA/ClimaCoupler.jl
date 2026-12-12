@@ -4,6 +4,16 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Optional Southern Hemisphere pack and MIZ sea-ice albedo
+Added opt-in `--seaice_sh_miz_albedo` (`false` by default) and `sh_miz_albedo`
+on `PrescribedIceSimulation` and `IceSlabParameters` to apply the
+[Brandt et al. (2005)](https://doi.org/10.1175/JCLI3489.1) Southern Hemisphere
+broadband pack-ice albedo (`α_cold_sh = 0.68`, `α_melt_sh = 0.62`) and
+marginal-ice-zone thin-ice concentration ramp (`α_thin_sh = 0.45`,
+`sic_pack_sh = 0.85`) with parameter bounds validation, leaving Northern
+Hemisphere and default-off albedos unchanged
+([#2272](https://github.com/CliMA/ClimaCoupler.jl/pull/2272)).
+
 #### Checkpoint every model cache with `CacheIterator`
 The caches of the land, prescribed ocean, and prescribed sea-ice simulations are checkpointed
 object by object with `Checkpointer.CacheIterator`, as the atmosphere cache already was, instead

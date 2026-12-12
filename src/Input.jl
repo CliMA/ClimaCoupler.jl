@@ -330,6 +330,10 @@ function argparse_settings()
         help = "Time interval for printing sea-ice progress information [\"never\" (default); allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\", \"never\"]"
         arg_type = String
         default = "never"
+        "--seaice_sh_miz_albedo"
+        help = "Boolean flag enabling the Southern Hemisphere Brandt et al. (2005) pack and MIZ thin-ice albedo for prescribed sea ice [`false` (default), `true`]"
+        arg_type = Bool
+        default = false
         "--land_fraction_source"
         help = "Source for land fraction data. [`etopo` (default) uses ETOPO-derived landsea_mask artifact, `era5` uses ERA5 land fraction artifact]"
         arg_type = String
@@ -635,6 +639,7 @@ function get_coupler_args(config_dict::Dict)
     seaice_diagnostic_interval = config_dict["seaice_diagnostic_interval"]
     seaice_diagnostic_mode = Symbol(config_dict["seaice_diagnostic_mode"])
     seaice_progress_interval = config_dict["seaice_progress_interval"]
+    seaice_sh_miz_albedo = Bool(get(config_dict, "seaice_sh_miz_albedo", false))
 
     # SCM settings
     domain_type = config_dict["domain_type"]
@@ -728,6 +733,7 @@ function get_coupler_args(config_dict::Dict)
         seaice_diagnostic_interval,
         seaice_diagnostic_mode,
         seaice_progress_interval,
+        seaice_sh_miz_albedo,
         land_fraction_source,
         binary_area_fraction,
         domain_type,

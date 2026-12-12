@@ -108,10 +108,39 @@ melt-pond value as the surface approaches its melting point:
 \cdot \min\left(\max\left(\frac{T_{\text{freeze}} - T_{\text{sfc}}}{\Delta T_{\text{melt}}}, 0\right), 1\right)
 ```
 
-with defaults ``\alpha_{\text{cold}} = 0.78``, ``\alpha_{\text{melt}} = 0.55``,
-and ``\Delta T_{\text{melt}} = 3`` K. The albedo is evaluated once per coupling
+with defaults ``\alpha_{\text{cold}} = 0.78``, hemispheric melt albedos
+``\alpha_{\text{melt,nh}} = 0.55`` (latitudes ``\geq 0``) and
+``\alpha_{\text{melt,sh}} = 0.72`` (latitudes ``< 0``), and
+``\Delta T_{\text{melt}} = 3`` K. The albedo is evaluated once per coupling
 step and held fixed while the ice model advances, so the atmosphere and sea ice
 see the same absorbed shortwave flux.
+
+When `seaice_sh_miz_albedo = true` (`sh_miz_albedo = true` on
+`PrescribedIceSimulation` and `IceSlabParameters`), Northern Hemisphere points
+(``\text{lat} \geq 0``) keep the default ramp above, while Southern Hemisphere
+points (``\text{lat} < 0``) evaluate the consolidated pack albedo
+``\alpha_{\text{pack}}`` with broadband pack-ice defaults from
+[Brandt et al. (2005)](https://doi.org/10.1175/JCLI3489.1)
+(``\alpha_{\text{cold,sh}} = 0.68``, ``\alpha_{\text{melt,sh}} = 0.62``) and
+ramp linearly across the marginal ice zone
+(``0 \leq c_{\text{eff}} < c_{\text{pack}}``):
+
+```math
+\alpha_{\text{sh}} = \alpha_{\text{thin}}
++ (\alpha_{\text{pack}} - \alpha_{\text{thin}})
+\cdot \min\left(\max\left(\frac{c_{\text{eff}}}{c_{\text{pack}}}, 0\right), 1\right)
+```
+
+where
+``c_{\text{eff}} = \min(\max(f_{\text{ice}} / (1 - f_{\text{land}}), 0), 1)``
+is the non-land sea-ice concentration
+(``0`` where ``1 - f_{\text{land}} \leq \mathrm{eps}(\mathrm{FT})``),
+``c_{\text{pack}} = 0.85`` (`sic_pack_sh`), and
+``\alpha_{\text{thin}} = \min(\alpha_{\text{thin,sh}}, \alpha_{\text{pack}})``
+with default ``\alpha_{\text{thin,sh}} = 0.45``. The MIZ concentration ramp
+activates when fractional sea ice is enabled (`binary_area_fraction = false`,
+as in AMIP runs); with the default `binary_area_fraction = true`,
+``c_{\text{eff}}`` is binary (``\{0, 1\}``).
 
 The sea ice concentration is read from observational data (e.g., HadISST) and
 updated at each timestep. The model assumes a linear temperature profile

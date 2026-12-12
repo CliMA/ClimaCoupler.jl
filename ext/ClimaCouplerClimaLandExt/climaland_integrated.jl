@@ -40,6 +40,7 @@ end
         dz_tuple::Tuple{FT, FT} = FT.((3.0, 0.05)),
         surface_elevation = nothing,
         land_spun_up_ic::Bool = true,
+        era5_land_psi_match_frac::Real = 0.0,
         atmos_h,
         initial_T,
         use_land_diagnostics::Bool = true,
@@ -65,6 +66,12 @@ the callback period that the atmosphere uses to update radiation.
 - `era5_initial_condition_dir = nothing`: Directory of ERA5 initial conditions. Unless
   `land_spun_up_ic` is set, the land starts from the ERA5-Land state of `start_date` in it,
   with its snow. Without it, the land starts from the atmosphere's state with no snow.
+- `era5_land_psi_match_frac::Real = 0.0`: Blend weight in `[0, 1]` for bounded
+  HTESSEL-to-`vanGenuchten` matric-potential matching of ERA5-Land soil moisture
+  and canopy-water equilibration to root-zone soil pressure head when
+  initializing from ERA5-Land (`!land_spun_up_ic` and
+  `!isnothing(era5_initial_condition_dir)`). When `0.0` (default),
+  `psi_match_frac` is omitted and the raw-`swvl` path runs.
 - `lai_source::String = "modis_monthly"`: Source for leaf area index data. Options:
   - `"modis_monthly"`: Time-varying LAI from full MODIS monthly data (default)
   - `"modis_monthly_climatology"`: Time-varying LAI from MODIS monthly climatology (uses PeriodicCalendar)
@@ -82,6 +89,7 @@ function ClimaLandSimulation(
     dz_tuple::Tuple{FT, FT} = FT.((3.0, 0.05)),
     surface_elevation = nothing,
     land_spun_up_ic::Bool = true,
+    era5_land_psi_match_frac::Real = 0.0,
     atmos_h,
     initial_T,
     use_land_diagnostics::Bool = true,
@@ -94,6 +102,7 @@ function ClimaLandSimulation(
     dt_drivers::ITime = ITime(3600),
     extra_kwargs...,
 ) where {FT, TT <: Union{Float64, ITime}}
+    psi_match_frac = Input._validate_era5_land_psi_match_frac(era5_land_psi_match_frac)
     toml_dict = coupled_param_dict
 
     # Note that this does not take into account topography of the surface, which is OK for this land model.
@@ -198,8 +207,17 @@ function ClimaLandSimulation(
             "No ERA5-Land initial condition at $land_ic_path. Fetch it with " *
             "ClimaCoupler.Input.ERA5.fetch_initial_conditions(start_date; dir).",
         )
-        @info "ClimaLand: using land IC file" land_ic_path
-        set_ic_land! = CL.Simulations.make_set_initial_state_from_era5land(land_ic_path)
+        if psi_match_frac > 0
+            @info "ClimaLand: using land IC file" land_ic_path era5_land_psi_match_frac =
+                psi_match_frac
+            set_ic_land! = CL.Simulations.make_set_initial_state_from_era5land(
+                land_ic_path;
+                psi_match_frac,
+            )
+        else
+            @info "ClimaLand: using land IC file" land_ic_path
+            set_ic_land! = CL.Simulations.make_set_initial_state_from_era5land(land_ic_path)
+        end
         extrapolation_bc =
             (Interpolations.Periodic(), Interpolations.Flat(), Interpolations.Flat())
         interpolation_method = Interpolations.Linear() # this matches the Linear interpolation used in the land IC function as well

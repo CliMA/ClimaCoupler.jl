@@ -21,6 +21,7 @@ import YAML
           joinpath(pkgdir(ClimaCoupler), "config/ci_configs/amip_default.yml")
     @test parsed["FLOAT_TYPE"] == "Float64"
     @test parsed["mode_name"] == "amip"  # default value
+    @test parsed["era5_land_psi_match_frac"] === 0.0  # default value
 
     # Test with custom arguments
     # We use try/finally to ensure ARGS is restored even if the test fails,
@@ -28,9 +29,11 @@ import YAML
     try
         push!(ARGS, "--mode_name", "slabplanet")
         push!(ARGS, "--t_end", "1000secs")
+        push!(ARGS, "--era5_land_psi_match_frac", "0.5")
         parsed = Input.parse_commandline(settings)
         @test parsed["mode_name"] == "slabplanet"
         @test parsed["t_end"] == "1000secs"
+        @test parsed["era5_land_psi_match_frac"] === 0.5
     finally
         empty!(ARGS)
     end
@@ -181,6 +184,27 @@ end
     config_dict["walltime_debug"] = true
     @test Input.get_coupler_args(config_dict).walltime_debug == true
     delete!(config_dict, "walltime_debug") # undo
+
+    # era5_land_psi_match_frac defaults to 0.0 and validates finite [0, 1]
+    @test args.era5_land_psi_match_frac === 0.0
+    for (good, expected) in (
+        (0.0, 0.0),
+        (-0.0, 0.0),
+        (0, 0.0),
+        (1e-5, 1e-5),
+        (0.5f0, 0.5),
+        (0.5, 0.5),
+        (1, 1.0),
+        (1.0, 1.0),
+    )
+        config_dict["era5_land_psi_match_frac"] = good
+        @test Input.get_coupler_args(config_dict).era5_land_psi_match_frac === expected
+    end
+    for bad in (-0.01, 1.01, NaN, Inf, -Inf, true, false, nothing, "0.5")
+        config_dict["era5_land_psi_match_frac"] = bad
+        @test_throws ArgumentError Input.get_coupler_args(config_dict)
+    end
+    delete!(config_dict, "era5_land_psi_match_frac") # undo
 end
 
 @testset "get_diag_period" begin

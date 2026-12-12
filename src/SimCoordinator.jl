@@ -736,6 +736,13 @@ function _build_coupled_simulation(config_dict::AbstractDict)
             )
         end
     end
+
+    # The diagnostics handlers wrote their first instantaneous records when the
+    # simulations were constructed, before the restart restored the state.
+    should_restart &&
+        @timed_log "Rewrote restart-time instantaneous diagnostics" SimOutput.refresh_restart_diagnostics!(
+            cs,
+        )
     Utilities.show_memory_usage()
     return cs
 end

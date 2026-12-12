@@ -1,8 +1,10 @@
+import ClimaComms
+import ClimaCore as CC
 import ClimaDiagnostics as CD
 import ClimaCoupler: Interfacer, TimeManager, Utilities
 import Dates
 
-export diagnostics_setup, get_reduction
+export diagnostics_setup, get_reduction, refresh_restart_diagnostics!
 
 """
     get_reduction(::Val{:instantaneous}) = nothing
@@ -236,4 +238,156 @@ function diagnostics_setup(
         CD.DiagnosticsHandler(scheduled_diags, fields, nothing, t_start, dt = coupled_dt)
 
     return diags_handler
+end
+
+#### Restart: first instantaneous records
+
+"""
+    refresh_restart_diagnostics!(cs::Interfacer.CoupledSimulation)
+
+Recompute the instantaneous diagnostics of a restarted run at its start time
+and overwrite the records written for that time.
+
+`ClimaDiagnostics.DiagnosticsHandler` evaluates every diagnostic when it is
+constructed and writes the instantaneous (non-reduced) ones as their first
+record. The component integrators and the coupler diagnostics handler are
+constructed before [`Checkpointer.restart!`](@ref) restores the checkpointed
+state, so those first records hold the initial condition of the configuration,
+not the restored state. Call this after the restart and after any cache update
+that follows it: each instantaneous diagnostic of each component integrator
+(see `diagnostics_handlers`) and of `cs.diags_handler` is recomputed from the
+current state, cache, and time and written in place of its first record, so the
+output keeps one record per time. Time-reduced diagnostics are left alone:
+their accumulators start empty and the construction-time evaluation does not
+enter them.
+"""
+function refresh_restart_diagnostics!(cs::Interfacer.CoupledSimulation)
+    for sim in cs.model_sims
+        hasproperty(sim, :integrator) || continue
+        integrator = sim.integrator
+        for handler in diagnostics_handlers(integrator)
+            refresh_instantaneous_records!(
+                handler,
+                integrator.u,
+                integrator.p,
+                integrator.t,
+            )
+        end
+    end
+    isnothing(cs.diags_handler) ||
+        refresh_instantaneous_records!(cs.diags_handler, cs.fields, nothing, cs.t[])
+    return nothing
+end
+
+"""
+    diagnostics_handlers(integrator)
+
+Return the `ClimaDiagnostics.DiagnosticsHandler`s attached to `integrator`, i.e.
+those captured by the callbacks added by
+`ClimaDiagnostics.IntegratorWithDiagnostics` (`DiagnosticsCallback`). Return an
+empty vector when `integrator` has no discrete callbacks.
+"""
+function diagnostics_handlers(integrator)
+    handlers = CD.DiagnosticsHandler[]
+    (
+        hasproperty(integrator, :callback) &&
+        hasproperty(integrator.callback, :discrete_callbacks)
+    ) || return handlers
+    for callback in integrator.callback.discrete_callbacks
+        hasproperty(callback, :affect!) || continue
+        affect! = callback.affect!
+        hasproperty(affect!, :diagnostics_handler) || continue
+        handler = affect!.diagnostics_handler
+        handler isa CD.DiagnosticsHandler && push!(handlers, handler)
+    end
+    return handlers
+end
+
+"""
+    refresh_instantaneous_records!(handler::CD.DiagnosticsHandler, u, p, t)
+
+For every instantaneous diagnostic of `handler`, recompute its value from
+`(u, p, t)` into the handler storage and overwrite the record its writer holds
+for time `t` (`overwrite_record!`).
+
+Pressure-level diagnostics interpolate on the pressure field of their
+`RealPressureLevelsMethod`, which refreshes its interpolation weights only when
+the time changes. The weights computed at construction belong to the initial
+pressure, so each distinct pressure interpolator is force-updated from the
+restored pressure before the diagnostics are recomputed at the same `t`.
+"""
+function refresh_instantaneous_records!(handler::CD.DiagnosticsHandler, u, p, t)
+    updated = IdDict{Any, Nothing}()
+    for diag_index in handler.scheduled_diagnostics_keys
+        diag = handler.scheduled_diagnostics[diag_index]
+        isnothing(diag.reduction_time_func) || continue
+        writer = diag.output_writer
+        if writer isa CD.Writers.NetCDFWriter &&
+           writer.z_sampling_method isa CD.Writers.RealPressureLevelsMethod
+            pfull_intp = writer.z_sampling_method.pfull_intp
+            if !haskey(updated, pfull_intp)
+                CD.Interpolators.force_update!(pfull_intp, t)
+                updated[pfull_intp] = nothing
+            end
+        end
+        storage = handler.storage[diag_index]
+        CD.compute_field!(storage, diag, u, p, t)
+        overwrite_record!(writer, storage, diag, u, p, t)
+    end
+    return nothing
+end
+
+"""
+    overwrite_record!(writer, field, diagnostic, u, p, t)
+
+Replace the record of `diagnostic` for time `t` in `writer` with `field`.
+
+The NetCDF writer appends a record on every write, so its method interpolates
+`field` as `ClimaDiagnostics` does and writes it into the last record, which
+must be at `t`. The fallback runs `interpolate_field!` on non-point spaces (a
+no-op for `AbstractWriter` unless overridden) and calls `write_field!`, which
+replaces the record for writers that key records by time (`DictWriter`,
+`HDF5Writer`) and does nothing for `DummyWriter`.
+"""
+function overwrite_record!(writer, field, diagnostic, u, p, t)
+    axes(field) isa Union{CC.Spaces.PointSpace, CC.Spaces.MultiPointSpace} ||
+        CD.Writers.interpolate_field!(writer, field, diagnostic, u, p, t)
+    CD.Writers.write_field!(writer, field, diagnostic, u, p, t, t)
+    return nothing
+end
+
+function overwrite_record!(writer::CD.Writers.NetCDFWriter, field, diagnostic, u, p, t)
+    # Interpolation is collective, so every rank participates; only root writes.
+    space = axes(field)
+    point_space = space isa Union{CC.Spaces.PointSpace, CC.Spaces.MultiPointSpace}
+    if point_space
+        ClimaComms.iamroot(ClimaComms.context(field)) &&
+            (writer.preallocated_output_arrays[diagnostic] = copy(parent(field)))
+    else
+        CD.Writers.interpolate_field!(writer, field, diagnostic, u, p, t)
+    end
+    ClimaComms.iamroot(ClimaComms.context(field)) || return nothing
+
+    values = writer.preallocated_output_arrays[diagnostic]
+    ClimaComms.device(field) isa ClimaComms.CUDADevice && (values = Array(values))
+    space isa CC.Spaces.PointSpace && (values = values[])
+    space isa CC.Spaces.MultiPointSpace && (values = vec(values))
+
+    suffix =
+        writer.z_sampling_method isa CD.Writers.RealPressureLevelsMethod ? "_pressure" : ""
+    output_path = joinpath(
+        writer.output_dir,
+        "$(CD.ScheduledDiagnostics.output_short_name(diagnostic))$(suffix).nc",
+    )
+    haskey(writer.open_files, output_path) ||
+        error("No open NetCDF file $output_path to overwrite at t = $t")
+    nc = writer.open_files[output_path]
+    v = nc[diagnostic.variable.short_name]
+    n_records = size(v, 1)
+    n_records >= 1 && nc["time"].var[n_records] == float(t) ||
+        error("Last record of $output_path is not at t = $(float(t)); cannot overwrite it")
+    colons = ntuple(_ -> Colon(), ndims(v) - 1)
+    v[n_records, colons...] = values
+    push!(writer.unsynced_datasets, nc)
+    return nothing
 end

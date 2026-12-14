@@ -1,12 +1,13 @@
-# This test runs a small AMIP simulation twice.
+# This test runs a small AMIP simulation and restarts it from its state only.
 #
 # - The first time the simulation is run for two steps
-# - The second time the simulation is run for two steps, but restarting from the
-#   first simulation
+# - The second time the simulation is restarted from the first one and run for one step
+# - The third time the simulation is restarted from the first one, but not advanced
 #
 # Since the caches are not read from the restart file, the results will not be
 # bit-wise identical to running the simulation without restarting. This test
-# only checks that a simulation can be restarted from the state only without erroring.
+# checks that the second simulation does not error, and that the third one recomputes
+# the atmosphere's precomputed quantities from the restored state.
 #
 # The content of the simulation is not the most important, but it helps if it
 # has all of the complexity possible.
@@ -76,4 +77,14 @@ two_steps_reading["save_cache"] = false
 cs_two_steps_reading = setup_and_run(two_steps_reading)
 @testset "AMIP restarts (state only)" begin
     @test cs_two_steps_reading.tspan[1] == cs_two_steps.tspan[2]
+end
+
+println("Restarting from checkpoint, initialization only")
+restart_init = deepcopy(two_steps_reading)
+restart_init["t_end"] = "360secs" # equal to the restart t_start
+restart_init["job_id"] = "restart_init"
+cs_restart_init = Interfacer.CoupledSimulation(restart_init)
+@testset "Atmosphere temperature matches the restored state" begin
+    ᶜT(cs) = parent(cs.model_sims.atmos_sim.integrator.p.precomputed.ᶜT)
+    @test ᶜT(cs_restart_init) == ᶜT(cs_two_steps)
 end

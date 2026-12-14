@@ -576,6 +576,9 @@ end
 NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::Float64)
     # `round(Int, ...)` tolerates floating point drift less than `model_dt / 2`
     n_steps = round(Int, (t - sim.ocean.model.clock.time) / sim.model_Δt)
+    # Recompute halos, tendencies, and diagnostics from the temperature the ocean–sea ice
+    # fluxes adjusted since the last step.
+    n_steps > 0 && OC.TimeSteppers.update_state!(sim.ocean.model)
     for _ in 1:n_steps
         OC.time_step!(sim.ocean, sim.model_Δt)
     end
@@ -586,6 +589,7 @@ NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::ITime)
     Δt_msec = date(t) - sim.ocean.model.clock.time
     model_Δt_msec = counter(sim.model_Δt) * Dates.Millisecond(period(sim.model_Δt))
     n_steps = div(Δt_msec, model_Δt_msec) # integer division; exact for Millisecond periods
+    n_steps > 0 && OC.TimeSteppers.update_state!(sim.ocean.model)
     for _ in 1:n_steps
         OC.time_step!(sim.ocean, float(sim.model_Δt))
     end

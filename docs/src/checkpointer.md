@@ -166,6 +166,9 @@ Checkpointer.get_cache_ignore
 `restart_model_state!` directly for full control over the checkpoint format. This
 is the approach used by `OceananigansSimulation`, which writes JLD2 checkpoints
 via Oceananigans' native `checkpoint` and restores them with `Oceananigans.set!`.
+These checkpoints do not hold the forcing that the coupler writes for the next step
+of the model, so `OceananigansSimulation` also extends `get_model_cache` and
+`get_cache_ignore` as in Path A.
 
 ```
 Checkpointer.checkpoint_model_state

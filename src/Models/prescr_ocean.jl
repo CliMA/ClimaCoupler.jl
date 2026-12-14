@@ -31,6 +31,11 @@ The cache is expected to contain the following variables:
 - `area_fraction` (fraction of the grid cell covered by the ocean)
 - `phase` (phase of the water used to calculate surface humidity)
 - `thermo_params` (thermodynamic parameters)
+- `ocean_subsurface_reflectance` (subsurface volume reflectance of the ocean, used in the
+  ocean albedo [-])
+- `water_refractive_index` (refractive index of water, used in the ocean albedo [-])
+- `insolation_params` (insolation parameters, used in the ocean albedo)
+- `cos_zenith` (scratch Field for the cosine of the solar zenith angle, used in the ocean albedo)
 - `SST_timevaryinginput` (TimeVaryingInput object containing SST data)
 - `t` (the current time)
 - `coare3_roughness_params` (COARE3 roughness params Field, allocated once for reuse)
@@ -133,6 +138,11 @@ function PrescribedOceanSimulation(
     coare3_roughness_params = CC.Fields.Field(SF.COARE3RoughnessParams{FT}, boundary_space)
     coare3_roughness_params .= SF.COARE3RoughnessParams{FT}()
 
+    # Parameters of the ocean albedo model in `Interfacer.set_albedos!`
+    ocean_subsurface_reflectance = FT(coupled_param_dict["ocean_subsurface_reflectance"])
+    water_refractive_index = FT(coupled_param_dict["water_refractive_index"])
+    insolation_params = Insolation.Parameters.InsolationParameters(coupled_param_dict)
+
     # Create the cache
     cache = (;
         T_sfc = SST_init,
@@ -145,6 +155,10 @@ function PrescribedOceanSimulation(
         area_fraction = ones(boundary_space),
         phase = TD.Liquid(),
         thermo_params,
+        ocean_subsurface_reflectance,
+        water_refractive_index,
+        insolation_params,
+        cos_zenith = zeros(boundary_space),
         SST_timevaryinginput,
         SST_schedule,
         start_date,
@@ -219,9 +233,18 @@ function Interfacer.add_coupler_fields!(coupler_field_names, ::PrescribedOceanSi
     push!(coupler_field_names, ocean_coupler_fields...)
 end
 
-# Parameters and times are set by the restarted run
+# Parameters, times, and scratch fields are set by the restarted run
 function Checkpointer.get_cache_ignore(::PrescribedOceanSimulation)
-    return Set([:thermo_params, :t, :SST_schedule, :start_date])
+    return Set([
+        :thermo_params,
+        :ocean_subsurface_reflectance,
+        :water_refractive_index,
+        :insolation_params,
+        :cos_zenith,
+        :t,
+        :SST_schedule,
+        :start_date,
+    ])
 end
 
 """

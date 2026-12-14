@@ -9,6 +9,7 @@ import ClimaUtilities.TimeVaryingInputs: TimeVaryingInput, evaluate!
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import Thermodynamics as TD
 import ClimaCoupler.Models
+import ClimaAtmos # loads ClimaCouplerClimaAtmosExt, which defines `set_albedos!`
 
 FT = Float32
 
@@ -102,4 +103,29 @@ end
     )
     @test !restarted_sim.cache.SST_schedule((; t = day + 120))
     @test restarted_sim.cache.SST_schedule((; t = 2 * day))
+
+    # The albedo uses `ocean_subsurface_reflectance` from the parameter dict:
+    # α = α_s + (1 - α_s) R_sub, where α_s is the albedo with R_sub = 0
+    R_sub = FT(0.007)
+    sim_R_sub = Models.PrescribedOceanSimulation(
+        FT;
+        boundary_space = space,
+        start_date,
+        tspan,
+        coupled_param_dict = CP.create_toml_dict(
+            FT;
+            override_file = Dict(
+                "ocean_subsurface_reflectance" =>
+                    Dict("value" => R_sub, "type" => "float"),
+            ),
+        ),
+        thermo_params,
+        comms_ctx,
+    )
+    for s in (sim, sim_R_sub)
+        s.cache.u_int .= FT(5)
+        Interfacer.set_albedos!(s, 0.0)
+    end
+    α_s = Array(parent(sim.cache.α_direct))
+    @test Array(parent(sim_R_sub.cache.α_direct)) ≈ @. α_s + (1 - α_s) * R_sub
 end

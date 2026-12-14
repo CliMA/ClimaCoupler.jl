@@ -1,6 +1,8 @@
 using Test
-import ClimaCoupler: SimOutput
+import ClimaCore as CC
+import ClimaCoupler: Interfacer, SimOutput
 import ArgParse
+import Dates
 
 @testset "get_reduction" begin
     @test isnothing(SimOutput.get_reduction(Val(:instantaneous)))
@@ -90,4 +92,30 @@ end
     @test result[:, 1] == ["Column1", "", "Test Setup", ""]
     @test result[4, 2] == "SYPD:"
     @test result[4, 3] == round(sypd_value, digits = 4)
+end
+
+@testset "diagnostics_setup schedules huss" begin
+    FT = Float64
+    space = CC.CommonSpaces.CubedSphereSpace(
+        FT;
+        radius = FT(6.371e6),
+        n_quad_points = 2,
+        h_elem = 2,
+    )
+    start_date = Dates.DateTime(2010, 1, 1)
+
+    fields = Interfacer.init_coupler_fields(FT, Interfacer.default_coupler_fields(), space)
+    fields.q_2m .= FT(0.012)
+    handler =
+        SimOutput.diagnostics_setup(fields, mktempdir(), start_date, 0.0, "1days", 360.0)
+    names = [d.variable.short_name for d in handler.scheduled_diagnostics]
+    @test "huss" in names
+    huss = only(filter(d -> d.variable.short_name == "huss", handler.scheduled_diagnostics))
+    out = huss.variable.compute!(nothing, fields, nothing, 0.0)
+    @test out !== fields.q_2m
+    @test all(parent(out) .== FT(0.012))
+    fields.q_2m .= FT(0.015)
+    huss.variable.compute!(out, fields, nothing, 0.0)
+    @test all(parent(out) .== FT(0.015))
+    foreach(d -> close(d.output_writer), handler.scheduled_diagnostics)
 end

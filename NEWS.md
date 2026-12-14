@@ -4,6 +4,44 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Hemisphere-symmetric pack and MIZ sea-ice albedo
+Updated prescribed sea-ice broadband albedo to apply the hemisphere-symmetric
+pack and marginal-ice-zone (MIZ) concentration ramp unconditionally in both
+hemispheres (`α_cold_nh = 0.78`, `α_melt_nh = 0.55`, `α_cold_sh = 0.68`,
+`α_melt_sh = 0.62`, `α_thin = 0.45`, `sic_pack = 0.85`), removing the
+`--seaice_sh_miz_albedo` / `sh_miz_albedo` option
+([#2272](https://github.com/CliMA/ClimaCoupler.jl/pull/2272)).
+
+#### Require ClimaCore 1.2
+The exchange-grid fluxes use ClimaCore's weighted DSS (`Utilities.apply_dss!`) instead of a
+scalar version built on ClimaCore's internal DSS functions, which ClimaCore 1.2 removes. The
+weighted DSS of ClimaCore 1.2 reads no local geometry for scalar fields, so the compat entries
+require ClimaCore 1.2.
+
+#### Checkpoint every model cache with `CacheIterator`
+The caches of the land, prescribed ocean, and prescribed sea-ice simulations are checkpointed
+object by object with `Checkpointer.CacheIterator`, as the atmosphere cache already was, instead
+of as a whole cache.
+  - **Breaking:** `Checkpointer.restore_cache!` has one method for all component models, which
+    receives the vector of objects saved by `Checkpointer.get_model_cache_to_checkpoint`.
+    Component models no longer define their own.
+  - **Breaking:** `Checkpointer.restart_model_cache!` and `Checkpointer.restore_cache!` take the
+    comms context as a third argument.
+  - **Breaking:** land, prescribed ocean, and prescribed sea-ice cache checkpoints written before
+    this change cannot be restored with `restart_cache = true`.
+
+#### Screen-level temperature and humidity
+`turbulent_fluxes!` stores the air temperature `T_2m` and specific humidity `q_2m` 2 m above
+the apparent sink for heat in the coupler fields, area-weighted over the surfaces. Over
+surfaces whose fluxes the coupler computes, they come from the profiles of the SurfaceFluxes
+solve (`SurfaceFluxes.screen_level_values`, hence SurfaceFluxes 1.5 or later); over land,
+from ClimaLand's reconstruction of the profiles of its flux solves
+(`ClimaLand.screen_level_values`; ClimaLand 1.17.1 or later evaluates the `t2m` and `q2m` of
+the integrated land model without allocating). `ClimaAtmosSimulation` receives `T_2m` (hence
+ClimaAtmos 0.43.2 or later), so `tas` in coupled runs reports the 2 m air temperature, and
+the coupler diagnostics include `huss`. Coupler checkpoints written before this change lack
+`T_2m` and `q_2m` and cannot be restored.
+
 #### Seawater saturation specific humidity over ocean
 The surface specific humidity over ocean (`:coare3` roughness) surfaces is
 `Thermodynamics.q_vap_saturation_seawater`: the saturation specific humidity over liquid water

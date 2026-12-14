@@ -42,17 +42,17 @@ end
                       reduction = :average)
 
 Set up the default diagnostics for an AMIP simulation, using ClimaDiagnostics.
-The diagnostics are saved to NetCDF files. Currently, this just includes a
-diagnostic for turbulent energy fluxes and diagnostics for each of the land, ocean,
+The diagnostics are saved to NetCDF files. They are the turbulent energy
+fluxes, the screen-level (2 m) specific humidity `huss`, and the land, ocean,
 and sea-ice area fractions.
 
 `coupler_diagnostics_period` is a `Dates.Period` controlling the output cadence
-of the turbulent energy flux and ocean/ice fraction diagnostics.
+of the turbulent energy flux, `huss`, and ocean/ice fraction diagnostics.
 
 `reduction` controls the temporal reduction applied to the turbulent energy
-flux diagnostic. Supported values are `:average` (default), `:instantaneous`,
-`:max`, and `:min` (see `get_reduction`). Area fraction diagnostics are always
-output instantaneously.
+flux and `huss` diagnostics. Supported values are `:average` (default),
+`:instantaneous`, `:max`, and `:min` (see `get_reduction`). Area fraction
+diagnostics are always output instantaneously.
 
 Return a DiagnosticsHandler object to coordinate the diagnostics.
 """
@@ -93,27 +93,48 @@ function diagnostics_setup(
         end,
     )
 
-    # Schedule the turbulent energy fluxes to save at every step and output at the configured period.
+    # Schedule diagnostics to compute at every step and output at the configured period.
     # All schedules here are seeded with t_start so that a restarted simulation
     # stays on the same calendar boundaries as the original run (see
-    # TimeManager.calendar_dt_schedule).
-    compute_sched = CD.Schedules.EveryStepSchedule()  # Note that these are stateful, so we create new ones for each diagnostic
-    output_sched =
-        TimeManager.calendar_dt_schedule(coupler_diagnostics_period, start_date, t_start)
+    # TimeManager.calendar_dt_schedule). Schedules are stateful, so each diagnostic
+    # gets fresh instances.
     reduction_time_func = get_reduction(Val(reduction))
     # `pre_output_hook!` is only needed to finalize the running mean for `:average`;
     # all other reductions don't require post-processing.
     pre_output_hook! = reduction == :average ? CD.average_pre_output_hook! : nothing
-    F_turb_energy_diag_sched = CD.ScheduledDiagnostic(
-        variable = F_turb_energy_diag,
+    schedule_reduced_diag(var) = CD.ScheduledDiagnostic(
+        variable = var,
         output_writer = netcdf_writer,
         reduction_time_func = reduction_time_func,
-        compute_schedule_func = compute_sched,
-        output_schedule_func = output_sched,
+        compute_schedule_func = CD.Schedules.EveryStepSchedule(),
+        output_schedule_func = TimeManager.calendar_dt_schedule(
+            coupler_diagnostics_period,
+            start_date,
+            t_start,
+        ),
         pre_output_hook! = pre_output_hook!,
     )
 
-    push!(scheduled_diags, F_turb_energy_diag_sched)
+    push!(scheduled_diags, schedule_reduced_diag(F_turb_energy_diag))
+
+    #### Screen-level specific humidity diagnostic
+
+    huss_diag = CD.DiagnosticVariable(;
+        short_name = "huss",
+        long_name = "Near-Surface Specific Humidity",
+        standard_name = "specific_humidity",
+        units = "kg kg^-1",
+        comments = "Specific humidity 2 m above the apparent sink for heat, " *
+                   "from the Monin-Obukhov profiles of each surface, area-weighted.",
+        compute! = (out, state, cache, time) -> begin
+            if isnothing(out)
+                return copy(state.q_2m)
+            else
+                out .= state.q_2m
+            end
+        end,
+    )
+    push!(scheduled_diags, schedule_reduced_diag(huss_diag))
 
     #### Land area fraction diagnostic (only at beginning of the simulation since it's static)
 

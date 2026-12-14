@@ -539,6 +539,8 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
         @test all(fs.F_moisture .== reference.F_turb_moisture)
         @test all(fs.F_τu .== reference.F_turb_ρτxz)
         @test all(fs.F_τv .== reference.F_turb_ρτyz)
+        @test all(fs.T_2m .== reference.T_2m)
+        @test all(fs.q_2m .== reference.q_2m)
 
         # Physical sanity: warm ocean under cool air gives upward heat and
         # moisture fluxes; westerly wind gives negative (downward eastward
@@ -565,6 +567,8 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
                 F_sh = CC.Fields.zeros(boundary_space),
                 F_lh = CC.Fields.zeros(boundary_space),
                 F_turb_moisture = CC.Fields.zeros(boundary_space),
+                T_2m = CC.Fields.zeros(boundary_space),
+                q_2m = CC.Fields.zeros(boundary_space),
             )
             flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh)
             node_cov_dss = CC.Fields.zeros(boundary_space)
@@ -594,11 +598,17 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
             # so uniform per-polygon values are reproduced at every node with
             # any coverage and zeroed at uncovered ones.
             sh = to_cpu(CRExt.se_field_to_vec(flux_scratch.F_sh))
+            t2m = to_cpu(CRExt.se_field_to_vec(flux_scratch.T_2m))
+            q2m = to_cpu(CRExt.se_field_to_vec(flux_scratch.q_2m))
             for n in 1:(eg.n_nodes)
                 if covd[n] > 0
                     @test sh[n] ≈ reference.F_sh rtol = 1e-10
+                    @test t2m[n] ≈ reference.T_2m rtol = 1e-10
+                    @test q2m[n] ≈ reference.q_2m rtol = 1e-10
                 else
                     @test sh[n] == 0
+                    @test t2m[n] == 0
+                    @test q2m[n] == 0
                 end
             end
 
@@ -675,6 +685,8 @@ end
             @test fs.F_lh[k] == 0
             @test fs.F_moisture[k] == 0
             @test fs.F_τu[k] == 0
+            @test fs.T_2m[k] == 0
+            @test fs.q_2m[k] == 0
             @test is.T_sfc_new[k] == fs.T_sfc[k]
         else
             # The diagnosed surface temperature is bounded by melt and stays
@@ -682,6 +694,7 @@ end
             @test is.T_sfc_new[k] <= T_melt + sqrt(eps(FT))
             @test FT(200) < is.T_sfc_new[k] < FT(280)
             @test isfinite(fs.F_sh[k]) && isfinite(fs.F_lh[k])
+            @test isfinite(fs.T_2m[k]) && isfinite(fs.q_2m[k])
             @test fs.F_τu[k] < 0 # westerly wind drag
         end
     end
@@ -700,6 +713,8 @@ end
             F_sh = CC.Fields.zeros(boundary_space),
             F_lh = CC.Fields.zeros(boundary_space),
             F_turb_moisture = CC.Fields.zeros(boundary_space),
+            T_2m = CC.Fields.zeros(boundary_space),
+            q_2m = CC.Fields.zeros(boundary_space),
         )
         flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh)
         weight_cov_scratch = CC.Fields.zeros(boundary_space)
@@ -742,7 +757,7 @@ end
     rng = Random.Xoshiro(11)
 
     fs = CMIPExt.ExchangeFluxState{FT}(OC.CPU(), eg.n_poly)
-    for f in (fs.F_sh, fs.F_lh, fs.F_moisture, fs.F_τu, fs.F_τv)
+    for f in (fs.F_sh, fs.F_lh, fs.F_moisture, fs.F_τu, fs.F_τv, fs.T_2m, fs.q_2m)
         f .= 100 .+ 50 .* (2 .* rand(rng, FT, eg.n_poly) .- 1)
     end
     # Ice-free, partly and fully ice-covered polygons.
@@ -755,6 +770,8 @@ end
         F_sh = CC.Fields.zeros(boundary_space),
         F_lh = CC.Fields.zeros(boundary_space),
         F_turb_moisture = CC.Fields.zeros(boundary_space),
+        T_2m = CC.Fields.zeros(boundary_space),
+        q_2m = CC.Fields.zeros(boundary_space),
     )
     remapping = (;
         flux_scratch,
@@ -772,8 +789,13 @@ end
         α = to_cpu(CRExt.se_field_to_vec(remapping.weight_cov_scratch))
         @test all(a -> 0 <= a <= 1 + 1e-8, α)
 
-        for (name, F_poly) in
-            ((:F_sh, fs.F_sh), (:F_lh, fs.F_lh), (:F_turb_moisture, fs.F_moisture))
+        for (name, F_poly) in (
+            (:F_sh, fs.F_sh),
+            (:F_lh, fs.F_lh),
+            (:F_turb_moisture, fs.F_moisture),
+            (:T_2m, fs.T_2m),
+            (:q_2m, fs.q_2m),
+        )
             F = to_cpu(CRExt.se_field_to_vec(getproperty(flux_scratch, name)))
             @test sum(WJ .* α .* F) ≈ sum(eg.b_area .* weight .* F_poly) rtol = 1e-10
             @test sum(WJ .* α .* F) ≈ sum(eg.area .* weight .* F_poly) rtol = 1e-3
@@ -827,6 +849,8 @@ end
         F_sh = CC.Fields.zeros(boundary_space),
         F_lh = CC.Fields.zeros(boundary_space),
         F_turb_moisture = CC.Fields.zeros(boundary_space),
+        T_2m = CC.Fields.zeros(boundary_space),
+        q_2m = CC.Fields.zeros(boundary_space),
     )
     remapping = (;
         flux_scratch,

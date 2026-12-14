@@ -28,7 +28,8 @@ Device-resident per-polygon scratch for the exchange-grid flux computation of
 one surface model (one instance for the ocean, one for sea ice): the gathered
 atmospheric and surface state (momentum in the UV basis; downwelling
 radiation `SW_d`/`LW_d` and precipitation `P_liq`/`P_snow`; `T_sfc` in [K]),
-the flux outputs (`F_*`), running time accumulators for the slow-surface path
+the flux outputs (`F_*`), the screen-level air temperature `T_2m` [K] and
+vapor specific humidity `q_2m` [kg/kg], running time accumulators for the slow-surface path
 (`acc_*`, with `n_acc` counting contributions), and two generic scratch
 vectors.
 """
@@ -53,6 +54,8 @@ struct ExchangeFluxState{FT, VF <: AbstractVector{FT}}
     F_moisture::VF
     F_τu::VF
     F_τv::VF
+    T_2m::VF
+    q_2m::VF
     acc_F_sh::VF
     acc_F_lh::VF
     acc_F_moisture::VF
@@ -231,6 +234,8 @@ end
     fs.F_moisture,
     fs.F_τu,
     fs.F_τv,
+    fs.T_2m,
+    fs.q_2m,
     fs.acc_F_sh,
     fs.acc_F_lh,
     fs.acc_F_moisture,
@@ -245,6 +250,8 @@ end
         fs.F_moisture[k] = out.F_turb_moisture
         fs.F_τu[k] = out.F_turb_ρτxz
         fs.F_τv[k] = out.F_turb_ρτyz
+        fs.T_2m[k] = out.T_2m
+        fs.q_2m[k] = out.q_2m
         fs.acc_F_sh[k] += out.F_sh
         fs.acc_F_lh[k] += out.F_lh
         fs.acc_F_moisture[k] += out.F_turb_moisture
@@ -350,6 +357,8 @@ end
             F_lh = z,
             F_turb_moisture = z,
             T_sfc_new = T_sfc_guess,
+            T_2m = z,
+            q_2m = z,
         )
     end
     update_T_sfc_cb = update_T_sfc(R, T_i, σ, ϵ, SW_d, LW_d, α_albedo, T_melt)
@@ -517,36 +526,6 @@ function cartesian_to_contravariant!(ρτxz, ρτyz, uv_field, uv_basis)
 end
 
 """
-    scalar_weighted_dss!(field::CC.Fields.Field, buffer)
-
-Weighted DSS for a scalar field, bit-identical to `Spaces.weighted_dss!` but
-without loading `LocalGeometry` (which `dss_transform` does even for scalars,
-boxing a 22-float struct per perimeter node at `-O0`). Multiplies by
-`dss_weights` then reuses `buffer` for the unweighted topology DSS.
-"""
-function scalar_weighted_dss!(field::CC.Fields.Field, buffer)
-    isnothing(buffer) && return nothing
-    data = CC.Fields.field_values(field)
-    space = axes(field)
-    topo = CC.Spaces.topology(space)
-    device = ClimaComms.device(topo)
-    perimeter = CC.Topologies.Perimeter2D(size(data, 2))
-    dp = parent(data)
-    wp = parent(CC.Spaces.dss_weights(space))
-    @. dp = dp * wp
-    CC.Topologies.dss_load_perimeter_data!(device, buffer, data, perimeter)
-    CC.Topologies.dss_local_ghost!(device, buffer.perimeter_data, perimeter, topo)
-    CC.Topologies.fill_send_buffer!(device, buffer)
-    ClimaComms.start(buffer.graph_context)
-    CC.Topologies.dss_local!(device, buffer.perimeter_data, perimeter, topo)
-    ClimaComms.finish(buffer.graph_context)
-    CC.Topologies.load_from_recv_buffer!(device, buffer)
-    CC.Topologies.dss_ghost!(device, buffer.perimeter_data, perimeter, topo)
-    CC.Topologies.dss_unload_perimeter_data!(device, data, buffer, perimeter)
-    return nothing
-end
-
-"""
     flux_weight_coverage!(field, eg::ExchangeGrid, weight, buffer)
 
 Nodal coverage of the per-polygon flux weight `weight ∈ [0, 1]` on the SE
@@ -556,13 +535,13 @@ boundary space: the control-volume scatter of `weight` followed by
 """
 function flux_weight_coverage!(field, eg::ExchangeGrid, weight, buffer)
     scatter_polys_to_nodes!(se_nodal_vec(field), eg, weight)
-    scalar_weighted_dss!(field, buffer)
+    Utilities.apply_dss!(field, buffer)
     return field
 end
 
 # DSS a coverage-weighted scatter and divide by the coverage
 function _dss_and_normalize!(field, cov, buffer, z)
-    scalar_weighted_dss!(field, buffer)
+    Utilities.apply_dss!(field, buffer)
     @. field = ifelse(cov > 0, field / cov, z)
     return nothing
 end
@@ -571,11 +550,11 @@ end
     scatter_poly_fluxes_to_boundary!(remapping, eg::ExchangeGrid,
                                      fs::ExchangeFluxState, weight)
 
-Aggregate per-polygon fluxes onto the SE boundary space as a `weight`-weighted
-average, filling the `remapping.flux_scratch` fields for
+Aggregate per-polygon fluxes and screen-level values onto the SE boundary space
+as a `weight`-weighted average, filling the `remapping.flux_scratch` fields for
 `FluxCalculator.update_flux_fields!`. `weight` selects the sub-surface the
 fluxes apply to — `1 - sic` for open ocean, `sic` for sea ice — so the nodal
-result is a per-unit-*weighted*-area flux. Uses `fs.scratch1` internally;
+result is a per-unit-*weighted*-area value. Uses `fs.scratch1` internally;
 `weight` must not alias it.
 """
 NVTX.@annotate function scatter_poly_fluxes_to_boundary!(
@@ -589,23 +568,20 @@ NVTX.@annotate function scatter_poly_fluxes_to_boundary!(
     buf = remapping.flux_dss_buffer
     flux_weight_coverage!(cov, eg, weight, buf)
 
-    @. fs.scratch1 = weight * fs.F_sh
-    scatter_polys_to_nodes!(se_nodal_vec(fx.F_sh), eg, fs.scratch1)
-    @. fs.scratch1 = weight * fs.F_lh
-    scatter_polys_to_nodes!(se_nodal_vec(fx.F_lh), eg, fs.scratch1)
-    @. fs.scratch1 = weight * fs.F_moisture
-    scatter_polys_to_nodes!(se_nodal_vec(fx.F_turb_moisture), eg, fs.scratch1)
-    @. fs.scratch1 = weight * fs.F_τu
-    scatter_polys_to_nodes!(se_nodal_vec(fx.F_turb_ρτxz), eg, fs.scratch1)
-    @. fs.scratch1 = weight * fs.F_τv
-    scatter_polys_to_nodes!(se_nodal_vec(fx.F_turb_ρτyz), eg, fs.scratch1)
-
     z = zero(CC.Spaces.undertype(axes(cov)))
-    _dss_and_normalize!(fx.F_sh, cov, buf, z)
-    _dss_and_normalize!(fx.F_lh, cov, buf, z)
-    _dss_and_normalize!(fx.F_turb_moisture, cov, buf, z)
-    _dss_and_normalize!(fx.F_turb_ρτxz, cov, buf, z)
-    _dss_and_normalize!(fx.F_turb_ρτyz, cov, buf, z)
+    for (dst, src) in (
+        (fx.F_sh, fs.F_sh),
+        (fx.F_lh, fs.F_lh),
+        (fx.F_turb_moisture, fs.F_moisture),
+        (fx.F_turb_ρτxz, fs.F_τu),
+        (fx.F_turb_ρτyz, fs.F_τv),
+        (fx.T_2m, fs.T_2m),
+        (fx.q_2m, fs.q_2m),
+    )
+        @. fs.scratch1 = weight * src
+        scatter_polys_to_nodes!(se_nodal_vec(dst), eg, fs.scratch1)
+        _dss_and_normalize!(dst, cov, buf, z)
+    end
 
     parent(remapping.temp_uv_vec.components.data.:1) .= parent(fx.F_turb_ρτxz)
     parent(remapping.temp_uv_vec.components.data.:2) .= parent(fx.F_turb_ρτyz)

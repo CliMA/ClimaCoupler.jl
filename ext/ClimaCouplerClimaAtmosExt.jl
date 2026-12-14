@@ -164,30 +164,6 @@ function Checkpointer.get_model_cache(sim::ClimaAtmosSimulation)
 end
 
 """
-    Checkpointer.restore_cache!(sim::ClimaAtmosSimulation, cache_vec)
-
-Restore the cache in `sim` using `cache_vec` saved from
-`checkpoint_model_cache`.
-
-The atmosphere cache is saved as a vector of objects instead of being saved as
-the entire cache, as is done for the other models. This reduces the file size of
-the saved cache. See `checkpoint_model_cache` and
-`get_model_cache_to_checkpoint` for more information on how the atmosphere cache
-is saved.
-"""
-function Checkpointer.restore_cache!(sim::ClimaAtmosSimulation, cache_vec)
-    comms_ctx = ClimaComms.context(sim.integrator.u.c)
-    atmos_cache_itr = Checkpointer.CacheIterator(sim)
-    # This assumes that the traversals over the two atmos caches are the same
-    for (i, obj_restored) in enumerate(atmos_cache_itr)
-        obj_saved = cache_vec[i]
-        Checkpointer.restore!(obj_restored, obj_saved, comms_ctx; name = "", ignore = Set())
-    end
-    return nothing
-end
-
-
-"""
 Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:radiative_energy_flux_toa})
 
 Extension of Interfacer.get_field to get the net TOA radiation, which is a sum of the
@@ -594,6 +570,9 @@ function FluxCalculator.update_turbulent_fluxes!(sim::ClimaAtmosSimulation, fiel
         -ustar^3 / SFP.von_karman_const(surface_fluxes_params) / SF.non_zero(buoyancy_flux) # reuse (ustar no longer needed)
     L_MO = scalar_temp1 # rename for clarity
     Interfacer.remap!(sim.integrator.p.precomputed.sfc_conditions.obukhov_length, L_MO)
+
+    # The screen-level temperature, read by the `tas` diagnostic.
+    Interfacer.remap!(sim.integrator.p.precomputed.sfc_conditions.T_2m, fields.T_2m)
 
     return nothing
 end

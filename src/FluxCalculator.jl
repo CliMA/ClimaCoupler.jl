@@ -49,10 +49,11 @@ end
     turbulent_fluxes!(cs::CoupledSimulation; slow_frozen = false)
     turbulent_fluxes!(fields, model_sims, thermo_params, flux_accumulators = (;); slow_frozen = false)
 
-Compute turbulent fluxes and associated quantities. Store the results in `fields` as
-area-weighted sums.
+Compute turbulent fluxes and screen-level temperature (`T_2m`) and vapor specific
+humidity (`q_2m`), storing the results in `fields` as area-weighted sums.
 
-This function uses `SurfaceFluxes.jl` under the hood.
+Implicit-flux surfaces (which compute fluxes in their own `step!`) add their
+screen-level values here via [`add_screen_level_values!`](@ref).
 
 For any surface present in `flux_accumulators`, the per-surface flux is added to
 that surface's `FluxAccumulator` instead of being pushed directly to the surface
@@ -78,7 +79,7 @@ function turbulent_fluxes!(
     slow_frozen::Bool = false,
 )
     atmos_sim = model_sims.atmos_sim
-    flux_names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture)
+    flux_names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture, :T_2m, :q_2m)
     cache_names = map(Interfacer.slow_cache_name, flux_names)
 
     # Reset the coupler fields will compute. We need to do this because we will compute
@@ -109,14 +110,51 @@ function turbulent_fluxes!(
     # Compute the surface fluxes for each surface model and add them to `csf`.
     for (name, sim) in pairs(model_sims)
         # If the simulation is an implicit flux simulation, the fluxes are computed in the
-        # component model's `step!` function, so we don't need to compute them here.
-        sim isa Interfacer.AbstractImplicitFluxSimulation && continue
+        # component model's `step!` function, so we only add its screen-level values here.
+        # They were evaluated right after its last step (see `step_model_sims!`) from the
+        # flux solves of that step, which used the atmospheric state of the previous
+        # exchange; the surfaces computed below use the current state.
+        if sim isa Interfacer.AbstractImplicitFluxSimulation
+            add_screen_level_values!(csf, sim)
+            continue
+        end
         have_cache && Interfacer.is_overlapped(sim) && continue
         # `accumulator` is `nothing` for fast surfaces (and for atmos, which is
         # also iterated but whose `compute_surface_fluxes!` is a no-op).
         accumulator = get(flux_accumulators, name, nothing)
         compute_surface_fluxes!(csf, sim, atmos_sim, thermo_params, accumulator)
     end
+    return nothing
+end
+
+"""
+    SCREEN_HEIGHT
+
+Conventional 2 m screen height [m] above the apparent sink for heat (`d + z0h`)
+for near-surface air temperature and humidity diagnostics.
+"""
+const SCREEN_HEIGHT = 2
+
+# Conventional 10 m anemometer height [m] above the apparent sink for momentum,
+# passed to `SurfaceFluxes.screen_level_values` (whose wind output is unused).
+const ANEMOMETER_HEIGHT = 10
+
+"""
+    add_screen_level_values!(csf, area_fraction, T_2m, q_2m)
+    add_screen_level_values!(csf, sim)
+
+Add the air temperature `T_2m` [K] and vapor specific humidity `q_2m` [kg/kg] at
+`SCREEN_HEIGHT` above the apparent sink for heat to `csf.T_2m` and `csf.q_2m`,
+weighted by `area_fraction`.
+
+Each implicit flux simulation, whose fluxes the component model computes in its
+`step!`, defines the two-argument method, which adds its area-weighted values.
+"""
+function add_screen_level_values!(csf, area_fraction, T_2m, q_2m)
+    # Multiplying by `area_fraction` is not sufficient because the values may
+    # be NaN where the area fraction is zero.
+    @. csf.T_2m += ifelse(iszero(area_fraction), zero(csf.T_2m), T_2m * area_fraction)
+    @. csf.q_2m += ifelse(iszero(area_fraction), zero(csf.q_2m), q_2m * area_fraction)
     return nothing
 end
 
@@ -302,8 +340,10 @@ end
                        update_T_sfc_cb, update_q_vap_sfc;
                        roughness_inputs, scheme, solver_opts, flux_specs)
 
-Uses SurfaceFluxes.jl to calculate turbulent surface fluxes.
-Fluxes are computed over the entire surface, even where the relevant surface model is not present.
+Uses SurfaceFluxes.jl to calculate turbulent surface fluxes, and the air temperature `T_2m`
+and vapor specific humidity `q_2m` at `SCREEN_HEIGHT` above the apparent sink for heat
+from the profiles of the same solve. Fluxes are computed over the entire surface, even
+where the relevant surface model is not present.
 
 `update_T_sfc_cb` and `update_q_vap_sfc` are positional so they participate in
 broadcast (they may vary per element).  The remaining extended-API arguments
@@ -331,11 +371,11 @@ function get_surface_fluxes(
     solver_opts = nothing,
     flux_specs = nothing,
 )
+    FT = eltype(surface_fluxes_params)
     Φ_sfc = SFP.grav(surface_fluxes_params) * h_sfc
     Δz = h_int - h_sfc
 
-    outputs = SF.surface_fluxes(
-        surface_fluxes_params,
+    inputs = SF.build_surface_flux_inputs(
         T_int,
         q_tot_int,
         q_liq_int,
@@ -348,16 +388,24 @@ function get_surface_fluxes(
         d,
         u_int,
         u_sfc,
-        roughness_inputs,
         config,
-        scheme,
-        solver_opts,
-        flux_specs,
+        roughness_inputs,
+        isnothing(flux_specs) ? SF.FluxSpecs{FT}() : flux_specs,
         update_T_sfc_cb,
         update_q_vap_sfc,
     )
+    outputs = SF.surface_fluxes(surface_fluxes_params, inputs, scheme, solver_opts)
+    # The wind at the anemometer height, the third value, is unused.
+    screen = SF.screen_level_values(
+        surface_fluxes_params,
+        outputs,
+        inputs,
+        SCREEN_HEIGHT,
+        ANEMOMETER_HEIGHT,
+        scheme,
+    )
 
-    (; shf, lhf, evaporation, ρτxz, ρτyz, T_sfc, q_vap_sfc) = outputs
+    (; shf, lhf, evaporation, ρτxz, ρτyz, T_sfc) = outputs
 
     return (;
         F_turb_ρτxz = ρτxz,
@@ -366,6 +414,8 @@ function get_surface_fluxes(
         F_lh = lhf,
         F_turb_moisture = evaporation,
         T_sfc_new = T_sfc,
+        T_2m = screen.T,
+        q_2m = screen.q,
     )
 end
 
@@ -419,7 +469,8 @@ is defined in the component model. We can extend this function for other Abstrac
 in the future.
 
 # Arguments
-- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux fields: `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`.
+- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux and screen-level
+  fields: `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`, `T_2m`, `q_2m`.
 - `sim`: [Interfacer.AbstractComponentSimulation] the surface simulation to compute fluxes for.
 - `atmos_sim`: [Interfacer.AbstractAtmosSimulation] the atmosphere simulation to compute fluxes with.
 - `thermo_params`: [TD.Parameters.ThermodynamicsParameters] the thermodynamic parameters.
@@ -522,7 +573,7 @@ end
 
 Update the surface simulation `sim` with the values stored in `fluxes`,
 without any area-weighting. Then, update the coupler fields `csf` with
-the area-weighted fluxes.
+the area-weighted fluxes and screen-level values `T_2m` and `q_2m`.
 
 If `accumulator` is a `FluxAccumulator` (i.e. `sim` is a slow surface), the
 per-surface fluxes are added to the accumulator instead of being pushed
@@ -531,8 +582,8 @@ area-weighted contribution to `csf.F_*` (which the atmosphere reads each
 coupling step) is updated unconditionally.
 
 # Arguments
-- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux fields:
-    `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`.
+- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux and screen-level
+    fields: `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`, `T_2m`, `q_2m`.
 - `sim`: [Interfacer.AbstractComponentSimulation] the surface simulation to update.
 - `fluxes`: [NamedTuple] containing the fluxes to update the surface simulation with.
 - `accumulator`: optional `FluxAccumulator` for slow surfaces; `nothing` (default)
@@ -574,6 +625,7 @@ function update_flux_fields!(
     @. csf.F_sh += F_sh * area_fraction
     @. csf.F_turb_moisture += F_turb_moisture * area_fraction
 
+    add_screen_level_values!(csf, area_fraction, fluxes.T_2m, fluxes.q_2m)
     return nothing
 end
 

@@ -49,9 +49,10 @@ state. This is used for checkpointing the simulation.
 A function that returns the cache of the simulation at its current state.
 This is used for checkpointing the simulation.
 
-- `Checkpointer.restore_cache(::AbstractComponentSimulation, new_cache)`:
-A function that updates the cache of the simulation with the provided
-`new_cache`. This is used for restarting the simulation.
+- `Checkpointer.get_cache_ignore(::AbstractComponentSimulation)`:
+A function that returns the set of names of the cache fields that are not
+saved. This is used together with `get_model_cache` for checkpointing the
+simulation.
 
 - `get_field(::AbstractComponentSimulation, ::Val{property})`:
 Default `get_field` functions are provided for `energy`, `water`, and `runoff` fields,
@@ -104,6 +105,8 @@ The default coupler exchange fields are the following, defined in
 | `LW_d`                | downward LW flux at the surface                             | W m⁻²      |
 | `emissivity`          | surface emissivity                                          | -          |
 | `T_sfc`               | surface temperature, averaged across components             | K          |
+| `T_2m`                | screen-level (2 m) air temperature, area-weighted           | K          |
+| `q_2m`                | screen-level (2 m) specific humidity, area-weighted         | kg kg⁻¹    |
 | `P_liq`               | liquid precipitation                                        | kg m⁻² s⁻¹ |
 | `P_snow`              | snow precipitation                                          | kg m⁻² s⁻¹ |
 | `scalar_temp1`        | a surface scalar field used for intermediate calculations   | -          |

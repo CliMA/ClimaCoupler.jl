@@ -1,4 +1,4 @@
-import Test: @test, @testset
+import Test: @test, @testset, @test_throws, @inferred
 import Dates
 import NCDatasets
 import ClimaComms
@@ -6,9 +6,15 @@ ClimaComms.@import_required_backends
 import ClimaCore as CC
 import Thermodynamics.Parameters as TDP
 import ClimaParams as CP # required for TDP
-import ClimaCoupler: Interfacer, Models, Utilities
+import ClimaCoupler: Checkpointer, Interfacer, Models, Utilities
 import ClimaUtilities.TimeVaryingInputs: TimeVaryingInput, evaluate!
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
+
+# Function barrier for zero-allocation CPU checks on Models.update_ice_albedo!.
+@noinline function _alloc_update_ice_albedo(u, p)
+    Models.update_ice_albedo!(u, p)
+    return @allocated Models.update_ice_albedo!(u, p)
+end
 
 for FT in (Float32, Float64)
     @testset "test sea-ice energy slab for FT=$FT" begin
@@ -58,9 +64,16 @@ for FT in (Float32, Float64)
                 start_date = Dates.DateTime("20100101", Dates.dateformat"yyyymmdd"),
                 file_reader_kwargs = (; preprocess_func = (data) -> data / 100,), ## convert to fraction
             )
-            # Get initial SIC values and use them to calculate ice fraction
+            # Get initial binary SIC values matching binary_area_fraction = true.
             SIC_init = CC.Fields.zeros(space)
-            evaluate!(SIC_init, SIC_timevaryinginput, t_start)
+            Models.update_area_fraction!(
+                SIC_init,
+                SIC_timevaryinginput,
+                t_start,
+                CC.Fields.zeros(space),
+                true,
+                "global",
+            )
 
             cache = (;
                 F_turb_energy = CC.Fields.zeros(space),
@@ -109,10 +122,10 @@ for FT in (Float32, Float64)
             T_base = T_base_eq,
         )
         dT_nh =
-            ((1 - p.params.α_cold) * 1.0 - p.params.ϵ * σ * T_base_eq^4) /
+            ((1 - p.params.α_cold_nh) * 1.0 - p.params.ϵ * σ * T_base_eq^4) /
             (p.params.h_nh * p.params.ρ * p.params.c)
         dT_sh =
-            ((1 - p.params.α_cold) * 1.0 - p.params.ϵ * σ * T_base_eq^4) /
+            ((1 - p.params.α_cold_sh) * 1.0 - p.params.ϵ * σ * T_base_eq^4) /
             (p.params.h_sh * p.params.ρ * p.params.c)
         @test all(T -> T == FT(0) || T ≈ dT_nh || T ≈ dT_sh, Array(parent(dY.T_bulk)))
 
@@ -176,9 +189,12 @@ for FT in (Float32, Float64)
             T_sfc_min,
             T_freeze,
             ΔT_melt,
-            α_cold,
+            α_cold_nh,
+            α_cold_sh,
             α_melt_nh,
             α_melt_sh,
+            α_thin,
+            sic_pack,
         ) = p.params
         T_sfc = Models.ice_surface_temperature(T_bulk, T_base, T_sfc_min, T_freeze)
         dT_expected_nh =
@@ -191,38 +207,215 @@ for FT in (Float32, Float64)
         @test maximum(dY) ≈ FT(0)
 
         # check temperature-dependent albedo ramp and hemispheric helpers
-        @test Models.ice_surface_albedo(T_freeze, T_freeze, ΔT_melt, α_cold, α_melt_nh) ==
-              α_melt_nh
+        @test Models.ice_surface_albedo(
+            T_freeze,
+            T_freeze,
+            ΔT_melt,
+            α_cold_nh,
+            α_melt_nh,
+        ) == α_melt_nh
         @test Models.ice_surface_albedo(
             T_freeze - ΔT_melt,
             T_freeze,
             ΔT_melt,
-            α_cold,
+            α_cold_nh,
             α_melt_nh,
-        ) == α_cold
+        ) == α_cold_nh
         @test Models.ice_surface_albedo(
             T_freeze - ΔT_melt / FT(2),
             T_freeze,
             ΔT_melt,
-            α_cold,
+            α_cold_nh,
             α_melt_nh,
-        ) ≈ FT(0.5) * (α_cold + α_melt_nh)
+        ) ≈ FT(0.5) * (α_cold_nh + α_melt_nh)
         @test Models.ice_thickness(FT(70), p.params) == h_nh
         @test Models.ice_thickness(FT(-65), p.params) == h_sh
+        @test Models.ice_cold_albedo(FT(70), p.params) == α_cold_nh
+        @test Models.ice_cold_albedo(FT(-65), p.params) == α_cold_sh
         @test Models.ice_melt_albedo(FT(70), p.params) == α_melt_nh
         @test Models.ice_melt_albedo(FT(-65), p.params) == α_melt_sh
 
-        # check that `update_ice_albedo!` applies the hemispheric melt albedo pointwise:
-        # with T_sfc capped at T_freeze the albedo is exactly α_melt_nh (lat ≥ 0) or
-        # α_melt_sh (lat < 0)
+        # check that `update_ice_albedo!` applies the hemispheric melt pack albedo
+        # where ice is present and `α_thin` where ice-free
         Y_melt = copy(Y)
         Y_melt.T_bulk .= T_freeze + FT(10)
         Models.update_ice_albedo!(Y_melt, p)
         lats = Array(parent(CC.Fields.coordinate_field(space).lat))
+        sic = Array(parent(p.area_fraction))
         α_sfc = Array(parent(p.α_sfc))
         @test any(lats .< 0) && any(lats .>= 0)
-        @test all(α_sfc[lats .>= 0] .== α_melt_nh)
-        @test all(α_sfc[lats .< 0] .== α_melt_sh)
+        @test all(α_sfc[(lats .>= 0) .& (sic .> 0)] .== α_melt_nh)
+        @test all(α_sfc[(lats .< 0) .& (sic .> 0)] .== α_melt_sh)
+        @test all(α_sfc[sic .== 0] .== α_thin)
+
+        # Hemisphere-symmetric pack + MIZ thin-ice albedo defaults and overrides.
+        @test α_cold_nh == FT(0.78)
+        @test α_cold_sh == FT(0.68)
+        @test α_melt_nh == FT(0.55)
+        @test α_melt_sh == FT(0.62)
+        @test α_thin == FT(0.45)
+        @test sic_pack == FT(0.85)
+
+        params_custom = Models.IceSlabParameters{FT}(
+            coupled_param_dict;
+            α_cold_nh = FT(0.74),
+            α_cold_sh = FT(0.66),
+            α_melt_nh = FT(0.52),
+            α_melt_sh = FT(0.58),
+            α_thin = FT(0.40),
+            sic_pack = FT(0.80),
+        )
+        @test params_custom.α_cold_nh == FT(0.74)
+        @test params_custom.α_cold_sh == FT(0.66)
+        @test params_custom.α_melt_nh == FT(0.52)
+        @test params_custom.α_melt_sh == FT(0.58)
+        @test params_custom.α_thin == FT(0.40)
+        @test params_custom.sic_pack == FT(0.80)
+
+        @test @inferred(
+            Models.ice_surface_albedo(FT(70), T_freeze, FT(0.5), FT(0.0), p.params),
+        ) isa FT
+        @test @inferred(
+            Models.ice_surface_albedo(FT(-65), T_freeze, FT(0.5), FT(0.0), p.params),
+        ) isa FT
+
+        # Exercise cold/mid/melting T_sfc, MIZ vs pack SIC, coastal land, and
+        # pure land (`land_fraction == 1`) across both hemispheres.
+        lons_field = CC.Fields.coordinate_field(space).long
+        sic_field = copy(p.area_fraction)
+        land_field = copy(p.land_fraction)
+        z0 = zero(FT)
+        z1 = one(FT)
+        lon_m120, lon_m90, lon_0 = FT(-120), FT(-90), zero(FT)
+        lon_60, lon_90, lon_150 = FT(60), FT(90), FT(150)
+        sic_miz_open, sic_pack_open = FT(0.425), FT(0.95)
+        sic_miz_coast, sic_pack_coast, land_coast = FT(0.255), FT(0.6), FT(0.4)
+        @. sic_field = ifelse(abs(lons_field) < lon_60, sic_miz_open, sic_pack_open)
+        @. sic_field = ifelse(lons_field < lon_m120, sic_miz_coast, sic_field)
+        @. land_field = ifelse(lons_field < lon_m120, land_coast, z0)
+        @. sic_field = ifelse(lons_field > lon_150, z0, sic_field)
+        @. land_field = ifelse(lons_field > lon_150, z1, land_field)
+
+        # Coastal cell: `land_fraction = 0.4`, `area_fraction = 0.6` (`sic_eff = 1`).
+        @. sic_field = ifelse(
+            (lons_field >= lon_m120) & (lons_field < lon_m90),
+            sic_pack_coast,
+            sic_field,
+        )
+        @. land_field = ifelse(
+            (lons_field >= lon_m120) & (lons_field < lon_m90),
+            land_coast,
+            land_field,
+        )
+
+        Y_test = copy(Y)
+        T_cold = T_freeze - ΔT_melt - FT(2)
+        T_mid = T_freeze - ΔT_melt / FT(2)
+        T_warm = T_freeze + FT(5)
+        Tb_cold = (T_cold + T_base) / FT(2)
+        Tb_mid = (T_mid + T_base) / FT(2)
+        Tb_warm = (T_warm + T_base) / FT(2)
+        @. Y_test.T_bulk = ifelse(
+            lons_field < lon_0,
+            Tb_cold,
+            ifelse(lons_field < lon_90, Tb_mid, Tb_warm),
+        )
+
+        p_test = (;
+            p...,
+            α_sfc = copy(p.α_sfc),
+            area_fraction = sic_field,
+            land_fraction = land_field,
+        )
+        Models.update_ice_albedo!(Y_test, p_test)
+        α_out = Array(parent(p_test.α_sfc))
+        @test all(isfinite, α_out)
+
+        if ClimaComms.device(space) isa ClimaComms.CPUSingleThreaded &&
+           Base.JLOptions().check_bounds != 1 &&
+           Base.JLOptions().code_coverage == 0
+            @test _alloc_update_ice_albedo(Y_test, p_test) == 0
+        end
+
+        lons = Array(parent(lons_field))
+        nh = lats .>= 0
+        sh = lats .< 0
+        pack_open = (lons .>= 60) .& (lons .<= 150)
+
+        # NH pack (`sic_eff >= 0.85`): cold (0.78), mid (0.665), melt (0.55), coastal pack.
+        nh_cold = nh .& (lons .< 0)
+        nh_mid = nh .& (lons .>= 0) .& (lons .< 90)
+        nh_warm = nh .& (lons .>= 90)
+        nh_pack_cold = nh_cold .& (lons .>= -90) .& (lons .< -60)
+        nh_coastal_pack = nh_cold .& (lons .>= -120) .& (lons .< -90)
+        @test any(nh_pack_cold) && all(α_out[nh_pack_cold] .== FT(0.78))
+        @test any(nh_coastal_pack) && all(α_out[nh_coastal_pack] .== FT(0.78))
+        @test any(nh_mid .& pack_open) &&
+              all(α_out[nh_mid .& pack_open] .≈ FT(0.5) * (FT(0.78) + FT(0.55)))
+        @test any(nh_warm .& pack_open) && all(α_out[nh_warm .& pack_open] .== FT(0.55))
+
+        # NH MIZ midpoint (`sic_eff = 0.425 = 0.5 * 0.85`), open & coastal, and pure land.
+        nh_miz_open_cold = nh_cold .& (abs.(lons) .< 60)
+        nh_miz_coastal_cold = nh_cold .& (lons .< -120)
+        nh_miz_open_mid = nh_mid .& (abs.(lons) .< 60)
+        nh_land_only = nh .& (lons .> 150)
+        @test any(nh_miz_open_cold) &&
+              all(α_out[nh_miz_open_cold] .≈ FT(0.5) * (FT(0.45) + FT(0.78)))
+        @test any(nh_miz_coastal_cold) &&
+              all(α_out[nh_miz_coastal_cold] .≈ FT(0.5) * (FT(0.45) + FT(0.78)))
+        @test any(nh_miz_open_mid) && all(
+            α_out[nh_miz_open_mid] .≈
+            FT(0.5) * (FT(0.45) + FT(0.5) * (FT(0.78) + FT(0.55))),
+        )
+        @test any(nh_land_only) && all(α_out[nh_land_only] .== FT(0.45))
+
+        # SH pack (`sic_eff >= 0.85`): cold (0.68), mid (0.65), melt (0.62), coastal pack.
+        sh_cold = sh .& (lons .< 0)
+        sh_mid = sh .& (lons .>= 0) .& (lons .< 90)
+        sh_warm = sh .& (lons .>= 90)
+        sh_pack_cold = sh_cold .& (lons .>= -90) .& (lons .< -60)
+        sh_coastal_pack = sh_cold .& (lons .>= -120) .& (lons .< -90)
+        @test any(sh_pack_cold) && all(α_out[sh_pack_cold] .== FT(0.68))
+        @test any(sh_coastal_pack) && all(α_out[sh_coastal_pack] .== FT(0.68))
+        @test any(sh_mid .& pack_open) && all(α_out[sh_mid .& pack_open] .≈ FT(0.65))
+        @test any(sh_warm .& pack_open) && all(α_out[sh_warm .& pack_open] .== FT(0.62))
+
+        # SH MIZ midpoint (`sic_eff = 0.425 = 0.5 * 0.85`), open & coastal, and pure land.
+        sh_miz_open_cold = sh_cold .& (abs.(lons) .< 60)
+        sh_miz_coastal_cold = sh_cold .& (lons .< -120)
+        sh_miz_open_mid = sh_mid .& (abs.(lons) .< 60)
+        sh_land_only = sh .& (lons .> 150)
+        @test any(sh_miz_open_cold) &&
+              all(α_out[sh_miz_open_cold] .≈ FT(0.5) * (FT(0.45) + FT(0.68)))
+        @test any(sh_miz_coastal_cold) &&
+              all(α_out[sh_miz_coastal_cold] .≈ FT(0.5) * (FT(0.45) + FT(0.68)))
+        @test any(sh_miz_open_mid) &&
+              all(α_out[sh_miz_open_mid] .≈ FT(0.5) * (FT(0.45) + FT(0.65)))
+        @test any(sh_land_only) && all(α_out[sh_land_only] .== FT(0.45))
+
+        # Ramp threshold (`sic_eff == 0.85`) and zero limit (`sic_eff == 0`) in NH & SH.
+        @test Models.ice_surface_albedo(FT(70), T_cold, FT(0.85), zero(FT), p.params) ==
+              FT(0.78)
+        @test Models.ice_surface_albedo(FT(70), T_cold, zero(FT), zero(FT), p.params) ==
+              FT(0.45)
+        @test Models.ice_surface_albedo(FT(-65), T_cold, FT(0.85), zero(FT), p.params) ==
+              FT(0.68)
+        @test Models.ice_surface_albedo(FT(-65), T_cold, zero(FT), zero(FT), p.params) ==
+              FT(0.45)
+
+        # Cap `α_thin_eff` by `α_pack` when `α_pack < α_thin` in both hemispheres.
+        params_dark = Models.IceSlabParameters{FT}(
+            coupled_param_dict;
+            α_cold_nh = FT(0.42),
+            α_cold_sh = FT(0.40),
+            α_melt_nh = FT(0.36),
+            α_melt_sh = FT(0.35),
+            α_thin = FT(0.45),
+        )
+        @test Models.ice_surface_albedo(FT(70), T_freeze, FT(0.2), FT(0.0), params_dark) ==
+              FT(0.36)
+        @test Models.ice_surface_albedo(FT(-65), T_freeze, FT(0.2), FT(0.0), params_dark) ==
+              FT(0.35)
     end
 
     @testset "dss_state! AbstractSeaIceSimulation for FT=$FT" begin
@@ -296,10 +489,49 @@ end
 
     Interfacer.step!(sim, 1200.0)
     T_sfc = Array(parent(Interfacer.get_field(sim, Val(:surface_temperature))))[1]
-    (; T_freeze, ΔT_melt, α_cold, α_melt_nh) = sim.params
+    (; T_freeze, ΔT_melt, α_cold_nh, α_melt_nh) = sim.params
     @test Array(parent(sim.integrator.p.α_sfc))[1] ≈
-          Models.ice_surface_albedo(T_sfc, T_freeze, ΔT_melt, α_cold, α_melt_nh)
+          Models.ice_surface_albedo(T_sfc, T_freeze, ΔT_melt, α_cold_nh, α_melt_nh)
     @test Array(parent(sim.integrator.p.α_sfc))[1] < α_0
+end
+
+@testset "PrescribedIceSimulation SH pack albedo end-to-end column" begin
+    FT = Float32
+    coupled_param_dict = CP.create_toml_dict(FT)
+    comms_ctx = ClimaComms.context()
+    space = Utilities._column_boundary_space(FT, (FT(-65), FT(0)), comms_ctx)
+    sim = Models.PrescribedIceSimulation(
+        FT;
+        tspan = (0.0, 1200.0),
+        dt = 600.0,
+        saveat = [0.0, 1200.0],
+        boundary_space = space,
+        coupled_param_dict,
+        thermo_params = TDP.ThermodynamicsParameters(coupled_param_dict),
+        comms_ctx,
+        start_date = Dates.DateTime(2010, 1, 1),
+        land_fraction = CC.Fields.zeros(space),
+        domain_type = "column",
+    )
+    @test sim.params.α_cold_sh == FT(0.68)
+    @test sim.params.α_melt_sh == FT(0.62)
+    @test sim.params.α_thin == FT(0.45)
+    @test sim.params.sic_pack == FT(0.85)
+    # `params` stays excluded from CacheIterator checkpoints.
+    @test :params in Checkpointer.get_cache_ignore(sim)
+    cache_vec = Checkpointer.get_model_cache_to_checkpoint(sim)
+    @test !any(x -> x isa Models.IceSlabParameters, cache_vec)
+    sim.integrator.u.T_bulk .=
+        (sim.params.T_freeze - sim.params.ΔT_melt + sim.params.T_base) / FT(2)
+    Models.update_ice_albedo!(sim.integrator.u, sim.integrator.p)
+    @test Array(parent(sim.integrator.p.α_sfc))[1] == FT(0.68)
+    Interfacer.update_field!(sim, Val(:SW_d), CC.Fields.ones(space) .* FT(300))
+    Interfacer.update_field!(sim, Val(:LW_d), CC.Fields.ones(space) .* FT(320))
+    sim.integrator.u.T_bulk .= (sim.params.T_freeze + sim.params.T_base) / FT(2)
+    Interfacer.step!(sim, 600.0)
+    T_sfc = Array(parent(Interfacer.get_field(sim, Val(:surface_temperature))))[1]
+    @test T_sfc ≈ sim.params.T_freeze
+    @test Array(parent(sim.integrator.p.α_sfc))[1] ≈ FT(0.62)
 end
 
 @testset "PrescribedIceSimulation ice-free reset to T_base and SIC sanitization" begin

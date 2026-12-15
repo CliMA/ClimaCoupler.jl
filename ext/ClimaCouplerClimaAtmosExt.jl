@@ -679,8 +679,15 @@ function get_atmos_config_dict(
 
     # Ensure Atmos's own checkpoints are synced up with ClimaCoupler, so that we
     # can pick up from where we have left. NOTE: This should not be needed, but
-    # there is no easy way to initialize ClimaAtmos with a different t_start
-    atmos_config["dt_save_state_to_disk"] = coupler_config["checkpoint_dt"]
+    # there is no easy way to initialize ClimaAtmos with a different t_start.
+    # ClimaAtmos does not accept "never", so it is replaced by an interval longer
+    # than the simulation (twice `t_end`), which never triggers a checkpoint.
+    checkpoint_dt = coupler_config["checkpoint_dt"]
+    if checkpoint_dt == "never"
+        t_end_secs = Utilities.time_to_seconds(coupler_config["t_end"])
+        checkpoint_dt = "$(round(Int, 2 * t_end_secs))secs"
+    end
+    atmos_config["dt_save_state_to_disk"] = checkpoint_dt
 
     # disable Atmos's progress logging
     atmos_config["log_progress"] = false

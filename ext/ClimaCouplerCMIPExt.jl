@@ -5,7 +5,7 @@ Module containing CMIP component models (Oceananigans and ClimaSeaIce models)
 which extend the ClimaCoupler.jl simulation interface.
 
 This extension is loaded when Oceananigans, ClimaSeaIce,
-KernelAbstractions, ConservativeRegridding, and Adapt are loaded with
+KernelAbstractions, ConservativeRegridding, MPI, and Adapt are loaded with
 either `import` or `using`.
 
 
@@ -36,6 +36,7 @@ import Adapt # for ConservativeRegridding
 import ClimaCore as CC # for ConservativeRegriddingClimaCoreExt
 import ConservativeRegridding as CR
 import SparseArrays # for converting Regridder element types
+import LazyArtifacts # lets @clima_artifact download the lazy high-resolution ocean artifacts
 
 get_ConservativeRegriddingCCExt() =
     Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
@@ -45,8 +46,10 @@ get_ConservativeRegriddingOCExt() =
 # Exchange-grid geometry/weights and per-polygon flux machinery, used by the
 # ocean and sea-ice models below
 include("ClimaCouplerCMIPExt/control_volumes.jl")
+include("ClimaCouplerCMIPExt/cell_exchange.jl")
 include("ClimaCouplerCMIPExt/exchange_grid.jl")
 include("ClimaCouplerCMIPExt/exchange_fluxes.jl")
+include("ClimaCouplerCMIPExt/root_exchange.jl")
 
 # Data readers first: the model files call into them during construction
 include("ClimaCouplerCMIPExt/ocean_data_artifacts.jl")

@@ -10,17 +10,20 @@ resolution and the same areas define both flux weights and surface fractions
 (ConservativeRegridding.jl polygon clipping), cast to the simulation float
 type, and moved to the device, where every per-step operation is a sparse
 gather/scatter.
+
+Each process holds the polygons of its own SE elements; FV cells stored on
+other processes move through a [`CellExchange`](@ref).
 =#
 
 """
-    ExchangeGrid{FT, VI, VF}
+    ExchangeGrid{FT, VI, VF, CX}
 
-Sparse coupling between the SE boundary space, the FV (Oceananigans) surface
-cells, and the intersection polygons that tile their overlap, stored in
+Sparse coupling between the SE elements of this process, the FV (Oceananigans)
+surface cells, and the intersection polygons that tile their overlap, stored in
 compressed-sparse-row (CSR) form for the direction each coupling is consumed
 in, so every per-step gather/scatter is a race-free segmented reduction.
 
-SE-side weights come in two flavors over each polygon `Ω_k`:
+SE-side weights come in three flavors over each polygon `Ω_k`:
 
   - gather (polygon-major): `f̄_k = Σ_n gweight[k,n] f_n` with the SEM basis
     integrals `B_{kn} = ∫_{Ω_k} ϕ_n \\, dA`
@@ -31,33 +34,41 @@ SE-side weights come in two flavors over each polygon `Ω_k`:
     `sweight = B̃_{kn} / (WJ)_n`, where `B̃_{kn} ≥ 0` is the area of `Ω_k`
     inside node `n`'s control volume, whose area is `(WJ)_n`; follow with
     `weighted_dss!`;
+  - transpose of the scatter (polygon-major, on the gather's sparsity):
+    `ḡ_k = Σ_n tweight[k,n] g_n` with `tweight = B̃_{kn} / b_area_k`, for the
+    fluxes the atmosphere hands down (radiation, precipitation). For any
+    polygon weights `w`, `Σ_k b_area_k w_k ḡ_k = Σ_n (WJ)_n (Σ_k sweight[n,k] w_k) g_n`;
   - `node_cov[n] = Σ_{k wet} sweight[n,k]`: the fraction of node `n`'s area
     over wet ocean.
 
-Flat index conventions: SE node `n = (e-1) Nq² + (j-1) Nq + i` (i fastest
-within each element, then elements — the order of
+Flat index conventions, over the elements and cells of this process: SE node
+`n = (e-1) Nq² + (j-1) Nq + i` (i fastest within each element, then the
+elements this process stores — the order of
 `ConservativeRegriddingClimaCoreExt.flat_nodal_data` /
 `Fields.field2array` on ClimaCore 0.15 `(v, i, j, h)` / `VIJFH` storage);
-FV cell `c = (j-1) Nx + i` (`vec(OC.interior(field, :, :, Nz))` and the CR
-column index).
+FV cells by the slot of the [`CellExchange`](@ref) `cells`, whose stored slots
+`c = (j-1) Nx + i` follow `vec(OC.interior(field, :, :, Nz))` of the local grid.
+On one process the slots are the cells.
 
 # Fields
-- `n_poly`, `n_nodes`, `n_elem`, `n_oc`: entity counts
+- `n_poly`, `n_nodes`, `n_elem`, `n_oc`: entity counts; `n_oc` counts the stored cells
 - `gpoly_ptr`, `gnode`, `gweight`: polygon-major CSR of the node→polygon gather
+- `tweight`: transpose weights `B̃_{kn} / b_area_k` on the gather's CSR
 - `snode_ptr`, `spoly`, `sweight`: node-major CSR of the polygon→node scatter
 - `node_cov`: nodal wet coverage fractions
-- `elem_of_poly`, `oc_of_poly`: SE element / FV cell owning each polygon
-- `soc_ptr`, `soc_poly`: FV-cell-major CSR of the polygon→cell scatter
+- `elem_of_poly`, `oc_of_poly`: SE element / FV cell slot owning each polygon
+- `soc_ptr`, `soc_poly`: slot-major CSR of the polygon→cell scatter
 - `area`: geometric polygon areas [m²]
-- `b_area`: SE-side scatter areas `Σ_n sweight[n,k] (WJ)_n` [m²]; equals
+- `b_area`: SE-side scatter areas `Σ_n B̃_{kn} = Σ_n sweight[n,k] (WJ)_n` [m²]; equals
   `area` up to quadrature error and makes SE-side conservation statements
   exact
-- `oc_wet_area`: retained (wet) polygon area per FV cell [m²]; zero for dry
-  (immersed) cells and tripolar fold shadow cells
+- `oc_wet_area`: retained (wet) polygon area, of the polygons of every process, per
+  stored FV cell [m²]; zero for dry (immersed) cells and tripolar fold shadow cells
 - `oc_area`: the FV grid's own cell area `Az` [m²] where `oc_wet_area > 0`;
   zero elsewhere
+- `cells`: the [`CellExchange`](@ref) of the FV cells
 """
-struct ExchangeGrid{FT, VI <: AbstractVector{Int32}, VF <: AbstractVector{FT}}
+struct ExchangeGrid{FT, VI <: AbstractVector{Int32}, VF <: AbstractVector{FT}, CX}
     n_poly::Int
     n_nodes::Int
     n_elem::Int
@@ -65,6 +76,7 @@ struct ExchangeGrid{FT, VI <: AbstractVector{Int32}, VF <: AbstractVector{FT}}
     gpoly_ptr::VI
     gnode::VI
     gweight::VF
+    tweight::VF
     snode_ptr::VI
     spoly::VI
     sweight::VF
@@ -77,6 +89,7 @@ struct ExchangeGrid{FT, VI <: AbstractVector{Int32}, VF <: AbstractVector{FT}}
     b_area::VF
     oc_wet_area::VF
     oc_area::VF
+    cells::CX
 end
 
 Adapt.@adapt_structure ExchangeGrid
@@ -110,31 +123,60 @@ function _build_csr(rows::Vector{Int}, n_rows::Int)
 end
 
 """
+    single_process_space(boundary_space, device = ClimaComms.CPUSingleThreaded())
+
+A single-process copy of `boundary_space` on `device`, with the same mesh,
+element order and quadrature. Built rather than adapted, since adapting gives
+the default (MPI) comms context.
+"""
+function single_process_space(boundary_space, device = ClimaComms.CPUSingleThreaded())
+    grid = CC.Spaces.grid(boundary_space)
+    topology = grid.topology
+    cpu_topology = CC.Topologies.Topology2D(
+        ClimaComms.SingletonCommsContext(device),
+        topology.mesh,
+        topology.elemorder,
+        nothing,
+        topology.orderindex,
+    )
+    cpu_grid = CC.Grids.SpectralElementGrid2D(
+        cpu_topology,
+        grid.quadrature_style;
+        enable_bubble = grid.enable_bubble,
+        discretization = grid.discretization,
+    )
+    return CC.Spaces.SpectralElementSpace2D(cpu_grid)
+end
+
+"""
     build_exchange_grid(boundary_space, grid_oc)
 
-Construct an [`ExchangeGrid`](@ref) between a ClimaCore cubed-sphere
-`boundary_space` and an Oceananigans `grid_oc`, on the CPU in `Float64`:
-intersect SE elements with FV cells (fold-aware on a `TripolarGrid`, so fold
-shadow cells never produce polygons), drop polygons over dry (immersed)
-cells, then integrate the SEM basis (`accumulate_principled_b`, gather
-weights) and the control volumes (`control_volume_weights`, scatter weights
-and nodal coverages) over each polygon. Move the result to the
-device with [`on_device`](@ref).
+Construct this process's [`ExchangeGrid`](@ref) between `boundary_space` and
+`grid_oc` on the CPU in `Float64`: intersect the whole mesh with the whole ocean
+grid (fold-aware), keep polygons in local elements over wet cells, and integrate
+the gather (`accumulate_principled_b`) and control-volume
+(`control_volume_weights`) weights over them. Collective over the processes of
+`boundary_space`; move the result to the device with [`on_device`](@ref).
 """
 function build_exchange_grid(boundary_space, grid_oc)
     CRExt = get_ConservativeRegriddingCCExt()
     @assert !isnothing(CRExt) "ConservativeRegriddingClimaCoreExt must be loaded"
     GO = CRExt.GO
 
-    boundary_space_cpu = CC.Adapt.adapt(Array, boundary_space)
-    grid_oc_underlying_cpu = OC.on_architecture(OC.CPU(), underlying_grid(grid_oc))
+    context = ClimaComms.context(boundary_space)
+    mesh_space_cpu = single_process_space(boundary_space)
+    global_grid_oc_cpu = OC.on_architecture(
+        OC.CPU(),
+        OC.DistributedComputations.reconstruct_global_grid(grid_oc),
+    )
+    grid_oc_underlying_cpu = underlying_grid(global_grid_oc_cpu)
 
-    FT = CC.Spaces.undertype(boundary_space_cpu)
-    R = Float64(CC.Spaces.topology(boundary_space_cpu).mesh.domain.radius)
+    FT = CC.Spaces.undertype(mesh_space_cpu)
+    R = Float64(CC.Spaces.topology(mesh_space_cpu).mesh.domain.radius)
     manifold = CR.Spherical(; radius = R)
 
     # 1. SE-element × FV-cell intersection polygons.
-    dst_tree = CR.Trees.treeify(manifold, boundary_space_cpu)
+    dst_tree = CR.Trees.treeify(manifold, mesh_space_cpu)
     src_tree = CR.Trees.treeify(manifold, grid_oc_underlying_cpu)
     intersections = CR.intersection_areas(
         manifold,
@@ -144,81 +186,83 @@ function build_exchange_grid(boundary_space, grid_oc)
         intersection_operator = CR.IntersectionGridOperator(manifold),
     )
     elem_of_poly, oc_of_poly, polys = SparseArrays.findnz(intersections)
-    n_elem, n_oc = size(intersections)
-    area = [GO.area(manifold, poly) for poly in polys]
+    n_oc = size(intersections, 2)
 
-    # 2. Mark polygons over dry (immersed) surface cells, which are dropped.
-    keep = trues(length(area))
-    if grid_oc isa OC.ImmersedBoundaryGrid
-        grid_with_mask_cpu = OC.on_architecture(OC.CPU(), grid_oc)
-        Nx_oc, _, Nz_oc = size(grid_with_mask_cpu)
+    # 2. Keep the polygons in the elements of this process over wet cells.
+    local_elems = CC.Spaces.topology(boundary_space).local_elem_gidx
+    keep = [e in local_elems for e in elem_of_poly]
+    if global_grid_oc_cpu isa OC.ImmersedBoundaryGrid
+        Nx_oc, _, Nz_oc = size(global_grid_oc_cpu)
         for k in eachindex(keep)
             c = oc_of_poly[k]
             i, j = mod1(c, Nx_oc), (c - 1) ÷ Nx_oc + 1
-            keep[k] = !OC.ImmersedBoundaries.immersed_cell(i, j, Nz_oc, grid_with_mask_cpu)
+            keep[k] &= !OC.ImmersedBoundaries.immersed_cell(i, j, Nz_oc, global_grid_oc_cpu)
         end
     end
+    elem_of_poly, oc_of_poly, polys = elem_of_poly[keep], oc_of_poly[keep], polys[keep]
+    area = [GO.area(manifold, poly) for poly in polys]
 
     # 3. Per-polygon weights: the SEM basis integrals B_kn for the gather and
-    #    the control-volume weights B̃_kn for the scatter and the coverages,
-    #    indexed by each kept (wet) polygon's position in the kept numbering.
-    qs = CC.Spaces.quadrature_style(boundary_space_cpu)
+    #    the control-volume weights B̃_kn for the scatter and the coverages.
+    #    Nodes are numbered over the elements of this process.
+    qs = CC.Spaces.quadrature_style(mesh_space_cpu)
     Nq = CC.Quadratures.degrees_of_freedom(qs)
     triangle_quad_degree = 2 * (Nq - 1)
-    WJ = CRExt.se_node_weights(boundary_space_cpu) # Float64, flat nodal
+    WJ = Array(CRExt.se_node_weights(boundary_space)) # flat nodal, this process
     n_nodes = length(WJ)
-    volumes = ControlVolumes(boundary_space_cpu)
+    volumes = ControlVolumes(mesh_space_cpu)
 
-    g_poly, g_node, g_b = Int[], Int[], Float64[] # gather COO: B_kn
+    g_poly, g_node, g_b, g_t = Int[], Int[], Float64[], Float64[] # gather COO: B_kn, B̃_kn
     s_poly, s_node, s_w = Int[], Int[], Float64[] # scatter COO: B̃_kn / A_n
-    b_sum = zeros(Float64, count(keep))
-    kept_id = 0
+    b_sum = zeros(Float64, length(area))
+    b_area = zeros(Float64, length(area))
     for k in eachindex(area)
-        keep[k] || continue
-        kept_id += 1
         elem = elem_of_poly[k]
         B = CRExt.accumulate_principled_b(
             manifold,
-            boundary_space_cpu,
+            mesh_space_cpu,
             elem,
             polys[k];
             triangle_quad_degree,
         )
-        B̃ = control_volume_weights(volumes, boundary_space_cpu, elem, polys[k])
-        node_offset = (elem - 1) * Nq^2
+        B̃ = control_volume_weights(volumes, mesh_space_cpu, elem, polys[k])
+        node_offset = (elem - first(local_elems)) * Nq^2
         for j in 1:Nq, i in 1:Nq
             n = node_offset + (j - 1) * Nq + i
             w = B̃[i, j] / WJ[n]
             if w != 0
-                push!(s_poly, kept_id)
+                push!(s_poly, k)
                 push!(s_node, n)
                 push!(s_w, w)
             end
             Bij = B[i, j]
-            if Bij != 0
-                push!(g_poly, kept_id)
+            if Bij != 0 || B̃[i, j] != 0
+                push!(g_poly, k)
                 push!(g_node, n)
                 push!(g_b, Bij)
-                b_sum[kept_id] += Bij
+                push!(g_t, B̃[i, j])
+                b_sum[k] += Bij
+                b_area[k] += B̃[i, j]
             end
         end
     end
-    elem_of_poly, oc_of_poly, area = elem_of_poly[keep], oc_of_poly[keep], area[keep]
+    elem_of_poly = elem_of_poly .- (first(local_elems) - 1)
 
-    # Degenerate polygons (b_sum ≤ 0 can only come from quadrature round-off
-    # on slivers) cannot be normalized for the gather; drop their COO entries
-    # in both directions and zero their area so they are inert in every
-    # reduction.
-    degenerate = findall(<=(0), b_sum)
+    # Degenerate polygons (b_sum ≤ 0 or b_area ≤ 0 can only come from
+    # round-off on slivers) cannot be normalized for the gathers; drop their
+    # COO entries in both directions and zero their area so they are inert in
+    # every reduction.
+    degenerate = findall((b_sum .<= 0) .| (b_area .<= 0))
     if !isempty(degenerate)
         is_degenerate = falses(length(area))
         is_degenerate[degenerate] .= true
         g_keep = .!is_degenerate[g_poly]
-        g_poly, g_node, g_b = g_poly[g_keep], g_node[g_keep], g_b[g_keep]
+        g_poly, g_node, g_b, g_t = g_poly[g_keep], g_node[g_keep], g_b[g_keep], g_t[g_keep]
         s_keep = .!is_degenerate[s_poly]
         s_poly, s_node, s_w = s_poly[s_keep], s_node[s_keep], s_w[s_keep]
         area[degenerate] .= 0
         b_sum[degenerate] .= 0
+        b_area[degenerate] .= 0
     end
 
     # 4. CSR assembly for both directions.
@@ -226,38 +270,52 @@ function build_exchange_grid(boundary_space, grid_oc)
     gpoly_ptr, gperm = _build_csr(g_poly, n_poly)
     gnode = Int32.(g_node[gperm])
     gweight = [g_b[p] / b_sum[g_poly[p]] for p in gperm]
+    tweight = [g_t[p] / b_area[g_poly[p]] for p in gperm]
 
     snode_ptr, sperm = _build_csr(s_node, n_nodes)
     spoly = Int32.(s_poly[sperm])
     sweight = s_w[sperm]
 
     node_cov = zeros(Float64, n_nodes)
-    b_area = zeros(Float64, n_poly)
     for p in eachindex(s_node)
         node_cov[s_node[p]] += s_w[p]
-        b_area[s_poly[p]] += s_w[p] * WJ[s_node[p]]
     end
 
-    soc_ptr, soc_poly = _build_csr(Vector{Int}(oc_of_poly), n_oc)
-    oc_wet_area = zeros(Float64, n_oc)
-    for k in eachindex(area)
-        oc_wet_area[oc_of_poly[k]] += area[k]
-    end
+    # 5. The cells: a slot for each cell this process stores or its polygons use,
+    #    and the wet area and the grid area of the stored cells, the wet area
+    #    summed over the polygons of every process.
+    slot, owned, plan = plan_cell_exchange(context, grid_oc, n_oc, oc_of_poly)
+    n_local = length(owned)
+    oc_of_poly = [slot[c] for c in oc_of_poly]
+    soc_ptr, soc_poly = _build_csr(oc_of_poly, length(slot))
+    oc_wet_area = zeros(Float64, n_local)
+    _scatter_polys_to_cells!(
+        oc_wet_area,
+        CellExchange(Float64, context, plan, n_local),
+        soc_ptr,
+        soc_poly,
+        ones(n_poly),
+        area,
+        ones(n_local),
+    )
     Nx_oc, _, Nz_oc = size(grid_oc_underlying_cpu)
-    oc_area = zeros(Float64, n_oc)
-    for c in findall(>(0), oc_wet_area)
+    oc_area = zeros(Float64, n_local)
+    for s in findall(>(0), oc_wet_area)
+        c = owned[s]
         i, j = mod1(c, Nx_oc), (c - 1) ÷ Nx_oc + 1
-        oc_area[c] = OC.Operators.Azᶜᶜᶜ(i, j, Nz_oc, grid_oc_underlying_cpu)
+        oc_area[s] = OC.Operators.Azᶜᶜᶜ(i, j, Nz_oc, grid_oc_underlying_cpu)
     end
+    cells = CellExchange(FT, context, plan, n_local)
 
-    return ExchangeGrid{FT, Vector{Int32}, Vector{FT}}(
+    return ExchangeGrid{FT, Vector{Int32}, Vector{FT}, typeof(cells)}(
         n_poly,
         n_nodes,
-        n_elem,
-        n_oc,
+        length(local_elems),
+        n_local,
         gpoly_ptr,
         gnode,
         FT.(gweight),
+        FT.(tweight),
         snode_ptr,
         spoly,
         FT.(sweight),
@@ -270,6 +328,7 @@ function build_exchange_grid(boundary_space, grid_oc)
         FT.(b_area),
         FT.(oc_wet_area),
         FT.(oc_area),
+        cells,
     )
 end
 
@@ -309,26 +368,33 @@ function _csr_matvec!(dst, ptr, col, w, src)
 end
 
 """
-    gather_nodes_to_polys!(poly_values, eg::ExchangeGrid, nodal_values)
+    gather_nodes_to_polys!(poly_values, eg::ExchangeGrid, nodal_values, weight = eg.gweight)
 
-Average a flat SE nodal vector onto each polygon: `f̄_k = Σ_n gweight f_n`.
-Rows sum to 1, so constants are preserved exactly.
+Average a flat SE nodal vector onto each polygon: `f̄_k = Σ_n weight[k,n] f_n`.
+Rows sum to 1, so constants are preserved exactly. The default `gweight`
+interpolates the atmospheric state to high order; `eg.tweight` is the transpose of
+the scatter weights.
 """
-gather_nodes_to_polys!(poly_values, eg::ExchangeGrid, nodal_values) =
-    _csr_matvec!(poly_values, eg.gpoly_ptr, eg.gnode, eg.gweight, nodal_values)
+gather_nodes_to_polys!(poly_values, eg::ExchangeGrid, nodal_values, weight = eg.gweight) =
+    _csr_matvec!(poly_values, eg.gpoly_ptr, eg.gnode, weight, nodal_values)
 
-@kernel function _gather_cells_kernel!(dst, oc_of_poly, src)
+@kernel function _gather_cells_kernel!(dst, oc_of_poly, src, remote, n_local)
     k = @index(Global)
-    @inbounds dst[k] = src[oc_of_poly[k]]
+    @inbounds begin
+        s = oc_of_poly[k]
+        dst[k] = s <= n_local ? src[s] : remote[s - n_local]
+    end
 end
 
 """
     gather_cells_to_polys!(poly_values, eg::ExchangeGrid, cell_values)
 
 Copy the owning FV cell's value onto each polygon (direct indexing; each
-polygon lies inside exactly one cell).
+polygon lies inside exactly one cell). `cell_values` holds the cells this
+process stores; the others come from their processes.
 """
 function gather_cells_to_polys!(poly_values, eg::ExchangeGrid, cell_values)
+    remote = pull_cells!(eg.cells, cell_values)
     backend = KernelAbstractions.get_backend(poly_values)
     launch_kernel!(
         _gather_cells_kernel!,
@@ -337,6 +403,8 @@ function gather_cells_to_polys!(poly_values, eg::ExchangeGrid, cell_values)
         poly_values,
         eg.oc_of_poly,
         cell_values,
+        remote,
+        eg.n_oc,
     )
     return poly_values
 end
@@ -393,7 +461,31 @@ function scatter_polys_to_nodes_normalized!(nodal_values, eg::ExchangeGrid, poly
     return nodal_values
 end
 
-@kernel function _scatter_cells_kernel!(dst, ptr, polys, area, cell_area, src)
+# dst[r] = Σ_{k ∈ slot n_local + r} area_k src_k: the partial sums of the cells of other processes
+@kernel function _remote_partials_kernel!(dst, ptr, polys, area, src, n_local)
+    r = @index(Global)
+    acc = zero(eltype(dst))
+    @inbounds begin
+        s = n_local + r
+        for p in ptr[s]:(ptr[s + 1] - 1)
+            k = polys[p]
+            acc += area[k] * src[k]
+        end
+        dst[r] = acc
+    end
+end
+
+@kernel function _scatter_cells_kernel!(
+    dst,
+    ptr,
+    polys,
+    area,
+    cell_area,
+    src,
+    returned_ptr,
+    returned_pos,
+    returned,
+)
     c = @index(Global)
     @inbounds begin
         A = cell_area[c]
@@ -403,6 +495,9 @@ end
                 k = polys[p]
                 acc += area[k] * src[k]
             end
+            for p in returned_ptr[c]:(returned_ptr[c + 1] - 1)
+                acc += returned[returned_pos[p]]
+            end
             dst[c] = acc / A
         else
             dst[c] = 0
@@ -410,54 +505,74 @@ end
     end
 end
 
-"""
-    scatter_polys_to_cells!(cell_values, eg::ExchangeGrid, poly_values)
-
-Per-polygon fluxes onto each FV cell: `F_c = Σ_{k ∈ c} b_area_k F_k / oc_area_c`, a flux
-per unit FV cell area whose integral `Σ_c Az_c F_c` equals the SE-side integral
-`Σ_k b_area_k F_k`. Cells with zero `oc_area` (dry, fold shadows) are set to 0; run
-[`mirror_fold_partners!`](@ref) afterwards to fill the shadow copies. For the mean of a
-state use [`scatter_polys_to_cells_normalized!`](@ref).
-"""
-function scatter_polys_to_cells!(cell_values, eg::ExchangeGrid, poly_values)
+# Push the partial sums of the cells of other processes, then add the partial
+# sums returned for the stored cells, in process order, to their own.
+function _scatter_polys_to_cells!(
+    cell_values,
+    cx::CellExchange,
+    soc_ptr,
+    soc_poly,
+    poly_values,
+    poly_area,
+    cell_area,
+)
     backend = KernelAbstractions.get_backend(cell_values)
+    isempty(cx.remote_partial) || launch_kernel!(
+        _remote_partials_kernel!,
+        backend,
+        length(cx.remote_partial),
+        cx.remote_partial,
+        soc_ptr,
+        soc_poly,
+        poly_area,
+        poly_values,
+        cx.n_local,
+    )
+    KernelAbstractions.synchronize(backend)
+    returned = push_partials!(cx)
     launch_kernel!(
         _scatter_cells_kernel!,
         backend,
-        eg.n_oc,
+        cx.n_local,
         cell_values,
-        eg.soc_ptr,
-        eg.soc_poly,
-        eg.b_area,
-        eg.oc_area,
+        soc_ptr,
+        soc_poly,
+        poly_area,
+        cell_area,
         poly_values,
+        cx.returned_ptr,
+        cx.returned_pos,
+        returned,
     )
     return cell_values
 end
 
 """
-    scatter_polys_to_cells_normalized!(cell_values, eg::ExchangeGrid, poly_values)
+    scatter_polys_to_cells!(cell_values, eg::ExchangeGrid, poly_values,
+                            poly_area = eg.b_area, cell_area = eg.oc_area)
 
-Area-weighted mean of per-polygon values on each FV cell:
-`T_c = Σ_{k ∈ c} area_k T_k / oc_wet_area_c`, a convex combination of the polygon values.
-Cells with zero `oc_wet_area` (dry, fold shadows) are set to 0; run
-[`mirror_fold_partners!`](@ref) afterwards to fill the shadow copies.
+Per-polygon values onto each FV cell this process stores, summed over the
+polygons of every process: `F_c = Σ_{k ∈ c} poly_area_k F_k / cell_area_c`.
+With the defaults, `F_c` is a flux per unit FV cell area whose integral `Σ_c Az_c F_c`
+equals the SE-side integral `Σ_k b_area_k F_k`; pass `eg.area, eg.oc_wet_area` for the
+area-weighted mean of a state. Cells with zero `cell_area` (dry, fold shadows) are set
+to 0; run [`mirror_fold_partners!`](@ref) afterwards to fill the shadow copies.
 """
-function scatter_polys_to_cells_normalized!(cell_values, eg::ExchangeGrid, poly_values)
-    backend = KernelAbstractions.get_backend(cell_values)
-    launch_kernel!(
-        _scatter_cells_kernel!,
-        backend,
-        eg.n_oc,
-        cell_values,
-        eg.soc_ptr,
-        eg.soc_poly,
-        eg.area,
-        eg.oc_wet_area,
-        poly_values,
-    )
-    return cell_values
-end
+scatter_polys_to_cells!(
+    cell_values,
+    eg::ExchangeGrid,
+    poly_values,
+    poly_area = eg.b_area,
+    cell_area = eg.oc_area,
+) = _scatter_polys_to_cells!(
+    cell_values,
+    eg.cells,
+    eg.soc_ptr,
+    eg.soc_poly,
+    poly_values,
+    poly_area,
+    cell_area,
+)
 
 #=
 # Tripolar fold mirroring

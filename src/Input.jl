@@ -128,7 +128,7 @@ function argparse_settings()
         help = "Sea ice simulation time step (alternative to `dt`; no default) [allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Inf\"]"
         arg_type = String
         "--checkpoint_dt"
-        help = "Time interval for checkpointing [\"90days\" (default)]"
+        help = "Time interval for checkpointing [\"90days\" (default); \"never\" disables checkpointing]"
         arg_type = String
         default = "90days"
         "--walltime_dt"
@@ -278,7 +278,7 @@ function argparse_settings()
         arg_type = Bool
         default = false
         "--ocean_grid"
-        help = "Horizontal grid for Oceananigans ocean model. [`one_deg_tripolar` (default), `orca`]"
+        help = "Horizontal grid for Oceananigans ocean model. [`one_deg_tripolar` (default), `half_deg_tripolar`, `quarter_deg_tripolar`, `orca`, `half_deg_orca`, `quarter_deg_orca`]"
         arg_type = String
         default = "one_deg_tripolar"
         "--ocean_float_type"
@@ -290,9 +290,13 @@ function argparse_settings()
         arg_type = Int
         default = 60
         "--use_intersection_grid"
-        help = "Boolean flag indicating whether to use the atmosphere-ocean intersection (exchange) grid for surface fractions and ocean/sea-ice fluxes with Oceananigans. Automatically disabled for unsupported setups (column mode, distributed runs). [`true` (default), `false`]"
+        help = "Boolean flag indicating whether to use the atmosphere-ocean intersection (exchange) grid for surface fractions and ocean/sea-ice fluxes with Oceananigans. Automatically disabled in column mode; required for distributed runs. [`true` (default), `false`]"
         arg_type = Bool
         default = true
+        "--exchange_on_root"
+        help = "Boolean flag indicating whether, with several MPI processes, the ocean, the sea ice and the intersection grid live on the root process only, with the coupler fields gathered to it each coupling step. Requires use_intersection_grid. [`false` (default), `true`]"
+        arg_type = Bool
+        default = false
         "--sst_adjustment"
         help = "Adjustment to add to prescribed SST after conversion to Kelvin (default: 0.0)"
         arg_type = Float64
@@ -302,7 +306,7 @@ function argparse_settings()
         arg_type = String
         default = "never"
         "--ocean_diagnostic_interval"
-        help = "Time interval between ocean surface diagnostic outputs [\"1days\" (default), allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\"]"
+        help = "Time interval between ocean surface diagnostic outputs [\"1days\" (default); allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\", \"never\" (no ocean diagnostics)]"
         arg_type = String
         default = "1days"
         "--ocean_3d_diagnostic_interval"
@@ -319,7 +323,7 @@ function argparse_settings()
         arg_type = String
         default = "prescribed"
         "--seaice_diagnostic_interval"
-        help = "Time interval between sea-ice diagnostic outputs [\"1days\" (default), allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\"]"
+        help = "Time interval between sea-ice diagnostic outputs [\"1days\" (default); allowed formats: \"Nsecs\", \"Nmins\", \"Nhours\", \"Ndays\", \"Nmonths\", \"never\" (no sea-ice diagnostics)]"
         arg_type = String
         default = "1days"
         "--seaice_diagnostic_mode"
@@ -623,6 +627,7 @@ function get_coupler_args(config_dict::Dict)
     ocean_float_type = config_dict["ocean_float_type"] == "Float64" ? Float64 : Float32
     ocean_vertical_levels = config_dict["ocean_vertical_levels"]
     use_intersection_grid = config_dict["use_intersection_grid"]
+    exchange_on_root = config_dict["exchange_on_root"]
     sst_adjustment = FT(config_dict["sst_adjustment"])
     ocean_progress_interval = config_dict["ocean_progress_interval"]
     ocean_diagnostic_interval = config_dict["ocean_diagnostic_interval"]
@@ -719,6 +724,7 @@ function get_coupler_args(config_dict::Dict)
         ocean_float_type,
         ocean_vertical_levels,
         use_intersection_grid,
+        exchange_on_root,
         sst_adjustment,
         ocean_progress_interval,
         ocean_diagnostic_interval,

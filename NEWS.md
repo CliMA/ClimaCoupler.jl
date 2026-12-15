@@ -214,6 +214,33 @@ ClimaAtmos versions without the two-scale stretching ignore the key.
   weights each polygon by its area inside control volumes around the nodes, so masked flux
   transfers stay bounded without the flux clamp or `cov_cutoff`. The wet, sea-ice and
   open-ocean area fractions are the DSS'd coverages of these weights.
+- [#2160](https://github.com/CliMA/ClimaCoupler.jl/pull/2160): Fluxes into ocean and sea-ice
+  cells are divided by the ocean's cell area, so the step from the polygons to the cells
+  conserves their global integral.
+- [#2173](https://github.com/CliMA/ClimaCoupler.jl/pull/2173): Radiation and precipitation
+  reach the polygons through the transpose of the scatter weights, after a DSS, so they also
+  conserve from the atmosphere to the cells.
+- [#2174](https://github.com/CliMA/ClimaCoupler.jl/pull/2174): The ocean and sea-ice
+  temperatures used by the atmosphere's radiation are averaged as `T⁴` with the same weights, and
+  the sea-ice skin emission reaches the ice through the cell scatter, so the emitted longwave
+  also conserves.
+
+#### Multi-GPU CMIP runs
+The coupled CMIP configuration runs on several MPI ranks with one GPU each: the atmosphere
+and land over boundary-space elements, the ocean and sea ice over latitude slabs, and the
+exchange grid over elements, fetching remote ocean cells as needed. `exchange_on_root: true`
+instead keeps the ocean, sea ice and exchange grid on the root, gathering coupler fields to it
+and scattering results back each coupling step. See `docs/src/multi_gpu.md`. New Buildkite
+jobs: "GPU MPI CMIP (2 GPUs)", "MPI exchange (intersection) grid unit tests" and "GPU MPI
+AMIP (2 GPUs)". The longrun pipeline gains a "CMIP multi-GPU scaling" group (1–8 GPUs),
+summarised by `experiments/CMIP/scaling_table.jl`; every run writes per-rank
+`max_rss_gib.txt` next to `sypd.txt`.
+
+#### Half-degree tripolar ocean grid
+`ocean_grid: half_deg_tripolar` builds the `720 × 360` tripolar grid with the
+`tripolar_half_degree_bathymetry` artifact. `ocean_bathymetry_file` points either tripolar grid
+at a local NetCDF `bottom_height` file written by the artifact's `create_artifact.jl` instead of
+the artifact.
 
 #### Add ocean config options
 New `ocean_float_type` (`Float64` by default) and `ocean_vertical_levels` (60 by default) options set the

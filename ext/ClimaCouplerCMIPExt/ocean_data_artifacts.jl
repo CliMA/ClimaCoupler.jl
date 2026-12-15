@@ -104,9 +104,12 @@ end
 Interpolate `dataset` from its native grid onto `target_field`.
 
 Since the source data has no gaps, this is plain interpolation with no masking.
+Under MPI every process holds the whole native grid and interpolates onto its slab.
 """
 function interpolate_onto!(target_field, dataset)
-    arch = OC.Architectures.architecture(target_field.grid)
+    arch = OC.Architectures.child_architecture(
+        OC.Architectures.architecture(target_field.grid),
+    )
     OC.Fields.interpolate!(target_field, source_field(dataset, arch))
     return target_field
 end
@@ -155,21 +158,25 @@ function set_sea_ice_initial_conditions!(sea_ice_model, start_date)
 end
 
 """
-    tripolar_one_degree_bottom_height(grid; minimum_depth, major_basins, interpolation_passes)
+    tripolar_bottom_height(grid, bathymetry; context, minimum_depth, major_basins, interpolation_passes)
 
-The ETOPO-derived bottom height for the one-degree tripolar grid.
+The ETOPO-derived bottom height for a tripolar `grid`, read from the ClimaArtifact named
+`bathymetry` (`tripolar_one_degree_bathymetry`, `tripolar_half_degree_bathymetry` or
+`tripolar_quarter_degree_bathymetry`). The latter two are lazy: the root of `context` downloads them
+while the other processes wait, so every process of `context` must call this.
 
-The regridding parameters are baked into the artifact, so they are validated rather than applied: a
-mismatch means the caller is asking for bathymetry this artifact does not describe.
+The regridding parameters are baked into the file, so they are validated rather than applied: a
+mismatch means the caller is asking for bathymetry this file does not describe.
 """
-function tripolar_one_degree_bottom_height(
-    grid;
+function tripolar_bottom_height(
+    grid,
+    bathymetry;
+    context,
     minimum_depth,
     major_basins,
     interpolation_passes,
 )
-    directory = @clima_artifact("tripolar_one_degree_bathymetry")
-    path = joinpath(directory, "tripolar_one_degree_bathymetry.nc")
+    path = joinpath(@clima_artifact(bathymetry, context), bathymetry * ".nc")
 
     bottom_height, attributes = NCDatasets.NCDataset(path) do ds
         Array(ds["bottom_height"][:, :]), Dict(ds.attrib)
@@ -181,15 +188,16 @@ function tripolar_one_degree_bottom_height(
         ("interpolation_passes", interpolation_passes),
     )
         baked = attributes[name]
-        baked == requested || error("""
-              The tripolar bathymetry artifact was generated with $name = $baked, but $requested was \
-              requested. Regenerate it with staging/climaartifacts/tripolar_one_degree_bathymetry/ \
-              or use the baked value.
-              """)
+        baked == requested ||
+            error("$path was generated with $name = $baked, but $requested was requested")
     end
 
-    size(bottom_height) == (grid.Nx, grid.Ny) || error(
-        "The tripolar bathymetry artifact is $(size(bottom_height)) but the grid is ($(grid.Nx), $(grid.Ny))",
+    arch = OC.architecture(grid)
+    grid_size =
+        arch isa OC.Distributed ? OC.DistributedComputations.global_size(arch, size(grid)) :
+        size(grid)
+    size(bottom_height) == grid_size[1:2] || error(
+        "The tripolar bathymetry artifact is $(size(bottom_height)) but the grid is $(grid_size[1:2])",
     )
 
     bottom_field = OC.Field{OC.Center, OC.Center, Nothing}(grid)

@@ -21,7 +21,12 @@ env:
   SLURM_KILL_BAD_EXIT: 1
   CONFIG_PATH: "config/longrun_configs"
   # Measure against ClimaAtmos #4993 (`ts/lie-split`) before it merges. Pinned to a
-  # commit, never the branch tip, so a re-run measures the same code. #4993 does not
+  # commit, never the branch tip, so both arms measure the same code and a re-run
+  # reproduces it. The branch is rebased as it is brought up to date, which orphans
+  # the pinned commit and makes Pkg fail with "Did not find rev" in about six minutes
+  # -- cheap, and far better than two arms silently resolving to different commits,
+  # which naming the branch would risk. When that happens, re-pin to the new tip:
+  #   git ls-remote https://github.com/CliMA/ClimaAtmos.jl.git refs/heads/ts/lie-split #4993 does not
   # bump ClimaAtmos's own version, so ClimaCoupler's `ClimaAtmos = "0.43.2"` compat is
   # already satisfied and no compat change is needed to resolve it.
   #
@@ -30,7 +35,7 @@ env:
   # `ClimaCouplerCMIPExt` then fails to precompile with "Method overwriting is not
   # permitted". Adding ClimaAtmos from git forces a re-resolve, which would otherwise
   # pull it in.
-  UPSTREAM_PACKAGES: "ClimaAtmos#b07dd79debe0f98016373d6850e45bea0f4c302c ConservativeRegridding@0.2.23"
+  UPSTREAM_PACKAGES: "ClimaAtmos#eb1cb4b7641dd1fbfe87e7c6a547f6184045cc67 ConservativeRegridding@0.2.23"
 
 steps:
   - label: "TTFS CMIP: without warmup (baseline)"

@@ -13,7 +13,13 @@
 
 agents:
   queue: clima
-  slurm_time: 06:00:00
+  # Sized from build #9960, where the baseline measured 68m35s to first step, plus
+  # instantiate and precompile on top; the warmup arm builds seven images and then
+  # measures in about 8 minutes. Each arm is realistically 90-120 min, and #4993
+  # roughly halves the compile-bound part. A six-hour reservation is a six-hour
+  # window Slurm must find on a GPU, which is exactly what stops a job this size
+  # being backfilled into a shorter gap. 2:30 keeps ~1.5x headroom.
+  slurm_time: 02:30:00
   modules: climacommon/2026_11_06-1.13.3
 
 env:
@@ -82,3 +88,6 @@ steps:
     agents:
       queue: clima
       slurm_mem: 8GB
+      # Downloads two CSVs and runs a few lines of Julia. No GPU, no long window --
+      # it should backfill into almost any gap rather than inherit 2:30.
+      slurm_time: 00:20:00

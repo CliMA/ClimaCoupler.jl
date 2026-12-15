@@ -3,7 +3,7 @@
 #
 # The two jobs are independent and run concurrently, so wall time is the slower
 # arm rather than the sum. Both read the same config, so the comparison holds
-# whatever state `cmip_progedmf_land.yml` happens to be in.
+# whatever state `cmip_progedmf_1m.yml` happens to be in.
 #
 # `queue: clima` is where every GPU longrun actually runs (the longruns pipeline
 # defaults to `central` but each GPU job overrides it), so these numbers describe
@@ -20,6 +20,17 @@ env:
   JULIA_MAX_NUM_PRECOMPILE_FILES: 100
   SLURM_KILL_BAD_EXIT: 1
   CONFIG_PATH: "config/longrun_configs"
+  # Measure against ClimaAtmos #4993 (`ts/lie-split`) before it merges. Pinned to a
+  # commit, never the branch tip, so a re-run measures the same code. #4993 does not
+  # bump ClimaAtmos's own version, so ClimaCoupler's `ClimaAtmos = "0.43.2"` compat is
+  # already satisfied and no compat change is needed to resolve it.
+  #
+  # ConservativeRegridding is held at 0.2.23: 0.2.24 ships its own Oceananigans
+  # extension that collides with the one Oceananigans already ships, and
+  # `ClimaCouplerCMIPExt` then fails to precompile with "Method overwriting is not
+  # permitted". Adding ClimaAtmos from git forces a re-resolve, which would otherwise
+  # pull it in.
+  UPSTREAM_PACKAGES: "ClimaAtmos#b07dd79debe0f98016373d6850e45bea0f4c302c ConservativeRegridding@0.2.23"
 
 steps:
   - label: "TTFS CMIP: without warmup (baseline)"

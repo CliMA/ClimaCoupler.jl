@@ -15,11 +15,24 @@ use_warmup=""
 [ "${1:-}" = "--warmup" ] && use_warmup=1
 
 export JULIA_DEPOT_PATH="${CI_BUILD_DIR:-$PWD}/depot/${job_id}:${JULIA_DEPOT_PATH:-}"
-config="${CONFIG_PATH:-config/longrun_configs}/cmip_progedmf_land.yml"
+config="${CONFIG_PATH:-config/longrun_configs}/cmip_progedmf_1m.yml"
+
+# Each arm resolves in its own depot (above), so the pipeline's own
+# `add_upstream_packages.jl` step does not reach either of them. Without this, setting
+# UPSTREAM_PACKAGES would move the driver's environment while the warmup images were
+# still built against the registered versions, and the warmup arm would quietly
+# degrade into a second baseline.
+add_upstream() {
+    if [ -n "${UPSTREAM_PACKAGES:-}" ]; then
+        echo "--- Add upstream packages: $UPSTREAM_PACKAGES"
+        julia --project="$1" .buildkite/add_upstream_packages.jl
+    fi
+}
 
 if [ -n "$use_warmup" ]; then
     project="experiments/warmup"
     echo "--- Instantiate warmup env"
+    add_upstream "$project"
     julia --project="$project" -e 'using Pkg; Pkg.instantiate(;verbose=true)'
 
     # This is the warmup build itself: each package runs its workload on the GPU
@@ -41,6 +54,7 @@ if [ -n "$use_warmup" ]; then
 else
     project="experiments/CMIP"
     echo "--- Instantiate CMIP env"
+    add_upstream "$project"
     julia --project="$project" -e 'using Pkg; Pkg.instantiate(;verbose=true)'
     echo "--- Precompile packages (the status quo: packages cached, no warmup)"
     julia --project="$project" -e 'using Pkg; Pkg.precompile()'

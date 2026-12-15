@@ -153,15 +153,31 @@ NVTX.@annotate function gather_atmos_state_to_polys!(
     contravariant_to_cartesian!(temp_uv_vec, csf.u_int, csf.v_int, uv_basis)
     u_uv = temp_uv_vec.components.data.:1
     v_uv = temp_uv_vec.components.data.:2
-    gather_nodes_to_polys!(fs.u_atmos, eg, se_nodal_vec(u_uv))
-    gather_nodes_to_polys!(fs.v_atmos, eg, se_nodal_vec(v_uv))
-    gather_nodes_to_polys!(fs.T_atmos, eg, se_nodal_vec(csf.T_atmos))
-    gather_nodes_to_polys!(fs.q_tot, eg, se_nodal_vec(csf.q_tot_atmos))
-    gather_nodes_to_polys!(fs.q_liq, eg, se_nodal_vec(csf.q_liq_atmos))
-    gather_nodes_to_polys!(fs.q_ice, eg, se_nodal_vec(csf.q_ice_atmos))
-    gather_nodes_to_polys!(fs.ρ_atmos, eg, se_nodal_vec(csf.ρ_atmos))
-    gather_nodes_to_polys!(fs.height_int, eg, se_nodal_vec(csf.height_int))
-    gather_nodes_to_polys!(fs.height_sfc, eg, se_nodal_vec(csf.height_sfc))
+    gather_nodes_to_polys!(
+        (
+            fs.u_atmos,
+            fs.v_atmos,
+            fs.T_atmos,
+            fs.q_tot,
+            fs.q_liq,
+            fs.q_ice,
+            fs.ρ_atmos,
+            fs.height_int,
+            fs.height_sfc,
+        ),
+        eg,
+        (
+            se_nodal_vec(u_uv),
+            se_nodal_vec(v_uv),
+            se_nodal_vec(csf.T_atmos),
+            se_nodal_vec(csf.q_tot_atmos),
+            se_nodal_vec(csf.q_liq_atmos),
+            se_nodal_vec(csf.q_ice_atmos),
+            se_nodal_vec(csf.ρ_atmos),
+            se_nodal_vec(csf.height_int),
+            se_nodal_vec(csf.height_sfc),
+        ),
+    )
     return nothing
 end
 
@@ -526,21 +542,30 @@ function cartesian_to_contravariant!(ρτxz, ρτyz, uv_field, uv_basis)
 end
 
 """
-    gather_downward_flux!(poly_values, remapping, field)
+    gather_downward_fluxes!(poly_values::NamedTuple, remapping, csf)
 
-Gather a flux the atmosphere hands down (radiation, precipitation) onto the polygons.
+Gather the fluxes the atmosphere hands down (radiation, precipitation) onto the
+polygons: for each name in `poly_values`, `csf.<name>` goes into `poly_values.<name>`.
 
-Start with a weighted DSS of a copy of `field`, so that the element copies of each shared 
-node agree without changing `Σ_n (WJ)_n g_n`. Then apply the transpose gather with `tweight`. 
-The polygons then receive exactly the atmosphere's share `Σ_n (WJ)_n α_n g_n` for any area
-fraction `α` built from the scatter and DSS'd (as the surface fractions are).
+Start with a weighted DSS of a copy of each field (in `remapping.downward_flux_scratch`,
+under the same name), so that the element copies of each shared node agree without
+changing `Σ_n (WJ)_n g_n`. Then apply the transpose gather with `tweight` to all fields
+in one kernel launch. The polygons then receive exactly the atmosphere's share
+`Σ_n (WJ)_n α_n g_n` for any area fraction `α` built from the scatter and DSS'd (as the
+surface fractions are).
 """
-function gather_downward_flux!(poly_values, remapping, field)
-    nodal = remapping.downward_flux_scratch
-    nodal .= field
-    Utilities.apply_dss!(nodal, remapping.flux_dss_buffer)
+function gather_downward_fluxes!(
+    poly_values::NamedTuple{names},
+    remapping,
+    csf,
+) where {names}
+    nodals = values(NamedTuple{names}(remapping.downward_flux_scratch))
+    for (nodal, name) in zip(nodals, names)
+        nodal .= getproperty(csf, name)
+        Utilities.apply_dss!(nodal, remapping.flux_dss_buffer)
+    end
     eg = remapping.exchange_grid
-    gather_nodes_to_polys!(poly_values, eg, se_nodal_vec(nodal), eg.tweight)
+    gather_nodes_to_polys!(values(poly_values), eg, map(se_nodal_vec, nodals), eg.tweight)
     return poly_values
 end
 
@@ -573,8 +598,7 @@ Aggregate per-polygon fluxes and screen-level values onto the SE boundary space
 as a `weight`-weighted average, filling the `remapping.flux_scratch` fields for
 `FluxCalculator.update_flux_fields!`. `weight` selects the sub-surface the
 fluxes apply to — `1 - sic` for open ocean, `sic` for sea ice — so the nodal
-result is a per-unit-*weighted*-area value. Uses `fs.scratch1` internally;
-`weight` must not alias it.
+result is a per-unit-*weighted*-area value.
 """
 NVTX.@annotate function scatter_poly_fluxes_to_boundary!(
     remapping,
@@ -587,18 +611,19 @@ NVTX.@annotate function scatter_poly_fluxes_to_boundary!(
     buf = remapping.flux_dss_buffer
     flux_weight_coverage!(cov, eg, weight, buf)
 
-    z = zero(CC.Spaces.undertype(axes(cov)))
-    for (dst, src) in (
-        (fx.F_sh, fs.F_sh),
-        (fx.F_lh, fs.F_lh),
-        (fx.F_turb_moisture, fs.F_moisture),
-        (fx.F_turb_ρτxz, fs.F_τu),
-        (fx.F_turb_ρτyz, fs.F_τv),
-        (fx.T_2m, fs.T_2m),
-        (fx.q_2m, fs.q_2m),
+    dsts = (
+        fx.F_sh,
+        fx.F_lh,
+        fx.F_turb_moisture,
+        fx.F_turb_ρτxz,
+        fx.F_turb_ρτyz,
+        fx.T_2m,
+        fx.q_2m,
     )
-        @. fs.scratch1 = weight * src
-        scatter_polys_to_nodes!(se_nodal_vec(dst), eg, fs.scratch1)
+    srcs = (fs.F_sh, fs.F_lh, fs.F_moisture, fs.F_τu, fs.F_τv, fs.T_2m, fs.q_2m)
+    scatter_polys_to_nodes!(map(se_nodal_vec, dsts), eg, srcs, weight)
+    z = zero(CC.Spaces.undertype(axes(cov)))
+    for dst in dsts
         _dss_and_normalize!(dst, cov, buf, z)
     end
 

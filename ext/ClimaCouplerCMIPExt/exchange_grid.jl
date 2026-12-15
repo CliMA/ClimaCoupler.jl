@@ -349,23 +349,44 @@ import KernelAbstractions
 launch_kernel!(kernel!, backend, worksize, args...) =
     kernel!(backend, min(worksize, 256), worksize)(args...)
 
-# dst[r] = Σ_p w[p] src[col[p]] over CSR row r
-@kernel function _csr_matvec_kernel!(dst, ptr, col, w, src)
+# The source value at column `c`, multiplied by the per-column weight `s[c]` if given
+@inline _scaled_source(::Nothing, src, c) = src[c]
+@inline _scaled_source(s, src, c) = s[c] * src[c]
+
+# dsts[i][r] = Σ_p w[p] s[col[p]] srcs[i][col[p]] over CSR row r, for each field i;
+# the row's `ptr`/`col`/`w` are read once for all fields.
+@kernel function _csr_matvec_kernel!(
+    dsts::NTuple{N, Any},
+    ptr,
+    col,
+    w,
+    srcs::NTuple{N, Any},
+    s,
+) where {N}
     r = @index(Global)
-    acc = zero(eltype(dst))
     @inbounds begin
+        accs = map(dst -> zero(eltype(dst)), dsts)
         for p in ptr[r]:(ptr[r + 1] - 1)
-            acc += w[p] * src[col[p]]
+            accs = _accumulate(accs, w[p], s, srcs, col[p])
         end
-        dst[r] = acc
+        foreach((dst, acc) -> (dst[r] = acc), dsts, accs)
     end
 end
 
-function _csr_matvec!(dst, ptr, col, w, src)
+# accs[i] + wp s[c] srcs[i][c] for each field i. A function rather than a closure in the
+# kernel loop, which would capture the reassigned `accs` in a heap-allocated box.
+@inline _accumulate(accs, wp, s, srcs, c) =
+    map((acc, src) -> acc + wp * _scaled_source(s, src, c), accs, srcs)
+
+function _csr_matvec!(dsts::Tuple, ptr, col, w, srcs::Tuple, s = nothing)
+    dst = first(dsts)
     backend = KernelAbstractions.get_backend(dst)
-    launch_kernel!(_csr_matvec_kernel!, backend, length(dst), dst, ptr, col, w, src)
-    return dst
+    launch_kernel!(_csr_matvec_kernel!, backend, length(dst), dsts, ptr, col, w, srcs, s)
+    return dsts
 end
+
+_csr_matvec!(dst, ptr, col, w, src, s = nothing) =
+    first(_csr_matvec!((dst,), ptr, col, w, (src,), s))
 
 """
     gather_nodes_to_polys!(poly_values, eg::ExchangeGrid, nodal_values, weight = eg.gweight)
@@ -373,7 +394,8 @@ end
 Average a flat SE nodal vector onto each polygon: `f̄_k = Σ_n weight[k,n] f_n`.
 Rows sum to 1, so constants are preserved exactly. The default `gweight`
 interpolates the atmospheric state to high order; `eg.tweight` is the transpose of
-the scatter weights.
+the scatter weights. `poly_values` and `nodal_values` may be equal-length tuples of
+vectors, which are gathered together in one kernel launch.
 """
 gather_nodes_to_polys!(poly_values, eg::ExchangeGrid, nodal_values, weight = eg.gweight) =
     _csr_matvec!(poly_values, eg.gpoly_ptr, eg.gnode, weight, nodal_values)
@@ -410,7 +432,7 @@ function gather_cells_to_polys!(poly_values, eg::ExchangeGrid, cell_values)
 end
 
 """
-    scatter_polys_to_nodes!(nodal_values, eg::ExchangeGrid, poly_values)
+    scatter_polys_to_nodes!(nodal_values, eg::ExchangeGrid, poly_values, poly_weight = nothing)
 
 Aggregate per-polygon values onto SE nodes with the control-volume weights:
 `F_n = Σ_k sweight F_k`, the area integral of the values over node `n`'s
@@ -418,9 +440,17 @@ control volume divided by its area. The result is *coverage-weighted*: scatterin
 constant yields `constant × node_cov`. Follow with `weighted_dss!` on the
 receiving field. For a per-unit-wet-area result use
 [`scatter_polys_to_nodes_normalized!`](@ref).
+
+A per-polygon `poly_weight` scatters `poly_weight_k F_k` instead. `nodal_values` and
+`poly_values` may be equal-length tuples of vectors, which are scattered together in
+one kernel launch.
 """
-scatter_polys_to_nodes!(nodal_values, eg::ExchangeGrid, poly_values) =
-    _csr_matvec!(nodal_values, eg.snode_ptr, eg.spoly, eg.sweight, poly_values)
+scatter_polys_to_nodes!(
+    nodal_values,
+    eg::ExchangeGrid,
+    poly_values,
+    poly_weight = nothing,
+) = _csr_matvec!(nodal_values, eg.snode_ptr, eg.spoly, eg.sweight, poly_values, poly_weight)
 
 @kernel function _csr_matvec_normalized_kernel!(dst, ptr, col, w, src, cov)
     r = @index(Global)

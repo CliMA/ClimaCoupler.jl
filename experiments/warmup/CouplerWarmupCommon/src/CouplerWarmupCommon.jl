@@ -7,7 +7,6 @@ module CouplerWarmupCommon
 
 import ClimaCoupler
 import ClimaCoupler: Interfacer, Input, Utilities, SimCoordinator
-import ClimaParams as CP
 import Thermodynamics.Parameters as TDP
 import ClimaComms
 
@@ -26,9 +25,24 @@ function prologue(config_dict::AbstractDict)
     comms_ctx = Utilities.get_comms_context(config_dict)
     args = Input.get_coupler_args(config_dict)
     (; FT, domain_type, column_latlon, parameter_files) = args
+    (; land_model, ocean_model, ice_model) = args
 
-    override_file = CP.merge_toml_files(parameter_files; override = true)
-    coupled_param_dict = CP.create_toml_dict(FT; override_file)
+    # ClimaParams defaults < ClimaAtmos and ClimaLand defaults < `coupler_toml`.
+    # Mirrors `SimCoordinator._build_coupled_simulation`, which since #2242 layers the
+    # component defaults in rather than leaving each component to find its own. Building
+    # the dict from `coupler_toml` alone drops them, and ClimaLand then fails to find
+    # parameters it no longer carries, such as `f_over`.
+    default_files = reduce(
+        vcat,
+        Interfacer.default_parameter_files.((
+            Val(:climaatmos),
+            land_model,
+            ocean_model,
+            ice_model,
+        )),
+    )
+    coupled_param_dict =
+        SimCoordinator.build_coupled_param_dict(FT, default_files, parameter_files)
     thermo_params = TDP.ThermodynamicsParameters(coupled_param_dict)
     dir_paths = Utilities.setup_output_dirs(
         output_dir_root = args.output_dir_root,

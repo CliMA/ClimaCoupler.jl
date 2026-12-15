@@ -30,9 +30,15 @@ Build the atmosphere simulation from `configs/atmos_warmup.yml`, writing output 
 function build_sim(outdir)
     cfg = YAML.load_file(config_path("atmos_warmup.yml"))
     cfg["output_dir"] = outdir
+    # The atmosphere config carries no `toml`: a coupled run rejects one (#2242), so the
+    # parameter file is kept in `cmip_warmup.yml` under `coupler_toml` and applied here.
+    # Reading it back means the standalone runs cache the parameters the coupled run uses,
+    # from one source, rather than a second copy that could drift.
+    coupled = YAML.load_file(config_path("cmip_warmup.yml"))
+    files = get(coupled, "coupler_toml", String[])
     # Parameter files are given relative to the repository root.
-    haskey(cfg, "toml") &&
-        (cfg["toml"] = [isabspath(f) ? f : joinpath(repo_dir(), f) for f in cfg["toml"]])
+    isempty(files) ||
+        (cfg["toml"] = [isabspath(f) ? f : joinpath(repo_dir(), f) for f in files])
     return CA.get_simulation(CA.AtmosConfig(cfg; job_id = "atmos_warmup"))
 end
 

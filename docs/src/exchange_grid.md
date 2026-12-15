@@ -45,6 +45,17 @@ carries two sets of weights.
   ``F_n = \sum_k (\widetilde{B}_{kn}/(WJ)_n) F_k``, and the weights at a node
   sum to exactly 1 over the polygons tiling its control volume. The scatter
   is followed by `weighted_dss!`.
+- **Downward fluxes** (radiation and precipitation, SE nodes → FV polygons)
+  use the transpose of the scatter:
+  ``\bar g_k = \sum_n (\widetilde{B}_{kn}/\sum_n \widetilde{B}_{kn}) g_n``. Each
+  polygon then receives a convex combination of the nodal values whose
+  control volumes it overlaps, so these fluxes are resolved at the scale of
+  the control volumes. The polygons together receive exactly the
+  atmosphere's share ``\sum_n (WJ)_n \alpha_n g_n`` for an area fraction
+  ``\alpha_n`` built from the scatter weights and DSS'd, as the surface
+  fractions are. The atmosphere's radiation and precipitation can
+  differ between the element copies of a shared node, so they are DSS'd
+  (weighted, which keeps ``\sum_n (WJ)_n g_n``) before the gather.
 - **Nodal coverage**: `node_cov` (sum over wet polygons) is the fraction of
   each node's area over wet ocean, in ``[0, 1]`` by construction. The
   wet-ocean fraction is the DSS'd `node_cov`.
@@ -107,6 +118,10 @@ Aggregation:
   are `(1 - sic)`-weighted averages and ice fluxes `sic`-weighted ones.
   Momentum is converted back to the local CT1/CT2 components only at the end
   (the UV basis is global, so its components are DSS-safe scalars).
+- **Surface temperature for radiation**: the ocean and sea-ice temperatures
+  from which the atmosphere computes the surface emission are sent up the
+  same way using the weighted average of ``T^4``. At each exchange, the emitted 
+  longwave the atmosphere computes then integrates to what the ocean and sea ice emit.
 
 Slow surfaces time-average on per-polygon accumulators
 (`FluxCalculator.push_and_reset!` overrides), so the averaged flux pushed to
@@ -114,10 +129,12 @@ the ocean/ice retains full polygon resolution.
 
 ## Fallbacks
 
-The exchange grid requires a process-local `SpectralElementSpace2D` boundary
-space; column (`PointSpace`) and distributed setups automatically fall back
-to the regridder-based boundary-space flux path and the legacy fraction
-update, as does `use_intersection_grid: false`.
+The exchange grid requires a `SpectralElementSpace2D` boundary space; the
+column (`PointSpace`) setup and `use_intersection_grid: false` fall back to
+the regridder-based boundary-space flux path and the legacy fraction update,
+which run on a single process only. On several MPI ranks each rank holds the
+polygons of its own elements and a latitude slab of the ocean and sea ice;
+see [Multi-GPU coupled runs](@ref).
 
 ## API
 

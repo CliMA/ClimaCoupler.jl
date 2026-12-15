@@ -526,6 +526,25 @@ function cartesian_to_contravariant!(ρτxz, ρτyz, uv_field, uv_basis)
 end
 
 """
+    gather_downward_flux!(poly_values, remapping, field)
+
+Gather a flux the atmosphere hands down (radiation, precipitation) onto the polygons.
+
+Start with a weighted DSS of a copy of `field`, so that the element copies of each shared 
+node agree without changing `Σ_n (WJ)_n g_n`. Then apply the transpose gather with `tweight`. 
+The polygons then receive exactly the atmosphere's share `Σ_n (WJ)_n α_n g_n` for any area
+fraction `α` built from the scatter and DSS'd (as the surface fractions are).
+"""
+function gather_downward_flux!(poly_values, remapping, field)
+    nodal = remapping.downward_flux_scratch
+    nodal .= field
+    Utilities.apply_dss!(nodal, remapping.flux_dss_buffer)
+    eg = remapping.exchange_grid
+    gather_nodes_to_polys!(poly_values, eg, se_nodal_vec(nodal), eg.tweight)
+    return poly_values
+end
+
+"""
     flux_weight_coverage!(field, eg::ExchangeGrid, weight, buffer)
 
 Nodal coverage of the per-polygon flux weight `weight ∈ [0, 1]` on the SE
@@ -592,4 +611,26 @@ NVTX.@annotate function scatter_poly_fluxes_to_boundary!(
         remapping.uv_basis,
     )
     return nothing
+end
+
+"""
+    emission_temperature!(field, remapping, T⁴, weight)
+
+Temperature on the SE boundary space whose fourth power is the `weight`-weighted
+control-volume average of the per-polygon `T⁴`,
+`(Σ_k sweight[n,k] w_k T⁴_k / Σ_k sweight[n,k] w_k)^(1/4)` after DSS, and 0 where
+`weight` covers nothing. When the surface's area fraction is the DSS'd coverage of
+`weight`, it times `ϵσT⁴` integrates to `Σ_k b_area_k w_k ϵσT⁴_k`. Overwrites `T⁴`.
+"""
+function emission_temperature!(field, remapping, T⁴, weight)
+    eg = remapping.exchange_grid
+    cov = remapping.weight_cov_scratch
+    buf = remapping.flux_dss_buffer
+    FT = CC.Spaces.undertype(axes(field))
+    flux_weight_coverage!(cov, eg, weight, buf)
+    @. T⁴ = weight * T⁴
+    scatter_polys_to_nodes!(se_nodal_vec(field), eg, T⁴)
+    _dss_and_normalize!(field, cov, buf, zero(FT))
+    @. field = sqrt(sqrt(field))
+    return field
 end

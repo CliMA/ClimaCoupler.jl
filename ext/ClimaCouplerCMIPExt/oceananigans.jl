@@ -506,7 +506,13 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
         ocean_flux_state = ExchangeFluxState{FT}(arch, exchange_grid_cpu.n_poly)
         ice_flux_state = IceExchangeState{FT}(arch, exchange_grid_cpu.n_poly)
         weight_cov_scratch = CC.Fields.zeros(boundary_space)
-        downward_flux_scratch = CC.Fields.zeros(boundary_space)
+        downward_flux_scratch = (;
+            SW_d = CC.Fields.zeros(boundary_space),
+            SW_d_diffuse = CC.Fields.zeros(boundary_space),
+            LW_d = CC.Fields.zeros(boundary_space),
+            P_liq = CC.Fields.zeros(boundary_space),
+            P_snow = CC.Fields.zeros(boundary_space),
+        )
         flux_scratch = (;
             F_turb_ρτxz = CC.Fields.zeros(boundary_space),
             F_turb_ρτyz = CC.Fields.zeros(boundary_space),
@@ -1297,12 +1303,18 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     )
     fs.T_sfc .+= C_to_K
     gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
-    gather_downward_flux!(fs.SW_d, remapping, csf.SW_d)
     SW_d_diffuse = fs.scratch2
-    gather_downward_flux!(SW_d_diffuse, remapping, csf.SW_d_diffuse)
-    gather_downward_flux!(fs.LW_d, remapping, csf.LW_d)
-    gather_downward_flux!(fs.P_liq, remapping, csf.P_liq)
-    gather_downward_flux!(fs.P_snow, remapping, csf.P_snow)
+    gather_downward_fluxes!(
+        (;
+            fs.SW_d,
+            SW_d_diffuse,
+            fs.LW_d,
+            fs.P_liq,
+            fs.P_snow,
+        ),
+        remapping,
+        csf,
+    )
 
     # TODO: Note, SW radiation penetrates the surface. Right now, we just put
     # everything on the surface, but later we will need to account for this.

@@ -383,6 +383,26 @@ import Random
         )
     end
 
+    @testset "batched and weighted CSR = one field at a time (bitwise)" begin
+        nodal_a, nodal_b = rand(rng, FT, eg.n_nodes), rand(rng, FT, eg.n_nodes)
+        poly_a, poly_b = rand(rng, FT, eg.n_poly), rand(rng, FT, eg.n_poly)
+        w = rand(rng, FT, eg.n_poly)
+
+        ga, gb = zeros(FT, eg.n_poly), zeros(FT, eg.n_poly)
+        CMIPExt.gather_nodes_to_polys!((ga, gb), eg, (nodal_a, nodal_b), eg.tweight)
+        CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, nodal_a, eg.tweight)
+        @test ga == poly_scratch
+        CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, nodal_b, eg.tweight)
+        @test gb == poly_scratch
+
+        sa, sb = zeros(FT, eg.n_nodes), zeros(FT, eg.n_nodes)
+        CMIPExt.scatter_polys_to_nodes!((sa, sb), eg, (poly_a, poly_b), w)
+        CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, w .* poly_a)
+        @test sa == nodal_scratch
+        CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, w .* poly_b)
+        @test sb == nodal_scratch
+    end
+
     @testset "no O(n) allocations (CPU)" begin
         # KernelAbstractions CPU launches allocate small constant-size
         # wrappers; the invariant is that no O(n_poly)/O(n_nodes) buffers
@@ -815,7 +835,13 @@ end
         flux_scratch,
         flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh),
         weight_cov_scratch = CC.Fields.zeros(boundary_space),
-        downward_flux_scratch = CC.Fields.zeros(boundary_space),
+        downward_flux_scratch = (;
+            SW_d = CC.Fields.zeros(boundary_space),
+            SW_d_diffuse = CC.Fields.zeros(boundary_space),
+            LW_d = CC.Fields.zeros(boundary_space),
+            P_liq = CC.Fields.zeros(boundary_space),
+            P_snow = CC.Fields.zeros(boundary_space),
+        ),
         temp_uv_vec = CC.Fields.Field(CC.Geometry.UVVector{FT}, boundary_space),
         uv_basis,
         exchange_grid = eg_d,
@@ -835,7 +861,7 @@ end
         g_field = CC.Fields.zeros(boundary_space)
         CRExt.vec_to_se_field!(g_field, on_exchange_device(g))
         poly_d = on_exchange_device(zeros(FT, eg.n_poly))
-        CMIPExt.gather_downward_flux!(poly_d, remapping, g_field)
+        CMIPExt.gather_downward_fluxes!((; SW_d = poly_d), remapping, (; SW_d = g_field))
         @test sum(eg.b_area .* weight .* to_cpu(poly_d)) ≈ sum(WJ .* α .* g) rtol = 1e-12
 
         for (name, F_poly) in (
@@ -1009,7 +1035,13 @@ end
         ocean_flux_state = CMIPExt.ExchangeFluxState{FT}(ocean_arch, eg_cpu.n_poly),
         scratch_field_oc3 = surface_field(),
         weight_cov_scratch = CC.Fields.zeros(boundary_space),
-        downward_flux_scratch = CC.Fields.zeros(boundary_space),
+        downward_flux_scratch = (;
+            SW_d = CC.Fields.zeros(boundary_space),
+            SW_d_diffuse = CC.Fields.zeros(boundary_space),
+            LW_d = CC.Fields.zeros(boundary_space),
+            P_liq = CC.Fields.zeros(boundary_space),
+            P_snow = CC.Fields.zeros(boundary_space),
+        ),
         flux_dss_buffer = Utilities.init_dss_buffer(CC.Fields.zeros(boundary_space)),
     )
     sim = CMIPExt.OceananigansSimulation(
@@ -1106,7 +1138,13 @@ Base.eltype(::FakeIceModel) = FT
         ice_flux_state = CMIPExt.IceExchangeState{FT}(ice_arch, eg_cpu.n_poly),
         scratch_field_oc1 = surface_field(),
         weight_cov_scratch = CC.Fields.zeros(boundary_space),
-        downward_flux_scratch = CC.Fields.zeros(boundary_space),
+        downward_flux_scratch = (;
+            SW_d = CC.Fields.zeros(boundary_space),
+            SW_d_diffuse = CC.Fields.zeros(boundary_space),
+            LW_d = CC.Fields.zeros(boundary_space),
+            P_liq = CC.Fields.zeros(boundary_space),
+            P_snow = CC.Fields.zeros(boundary_space),
+        ),
         flux_dss_buffer = Utilities.init_dss_buffer(CC.Fields.zeros(boundary_space)),
     )
     sim = CMIPExt.ClimaSeaIceSimulation(

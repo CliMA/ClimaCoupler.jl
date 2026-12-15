@@ -163,6 +163,18 @@ function Checkpointer.get_model_cache(sim::ClimaAtmosSimulation)
 end
 
 """
+    Checkpointer.restart_model_state!(sim::ClimaAtmosSimulation, input_file, comms_ctx)
+
+Restore the prognostic state of `sim` from `input_file` and recompute the atmosphere's
+precomputed quantities from it.
+"""
+function Checkpointer.restart_model_state!(sim::ClimaAtmosSimulation, input_file, comms_ctx)
+    @invoke Checkpointer.restart_model_state!(sim::Any, input_file::Any, comms_ctx::Any)
+    CA.set_precomputed_quantities!(sim.integrator.u, sim.integrator.p, sim.integrator.t)
+    return nothing
+end
+
+"""
 Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:radiative_energy_flux_toa})
 
 Extension of Interfacer.get_field to get the net TOA radiation, which is a sum of the

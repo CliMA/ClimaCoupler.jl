@@ -613,20 +613,15 @@ a real cell and leaves the other a degenerate shadow with no polygons.
 =#
 
 """
-    mirror_fold_partners!(cell_values, grid)
+    mirror_fold_partners!(cell_values, grid, remapping)
 
 Copy each fold-row primary cell's value into its shadow partner slot on a
 `RightCenterFolded` tripolar grid; no-op for other grids. `cell_values` is a
-flat vector over the `Nx × Ny` surface cells. Delegates to the internal
-`mirror_fold_partners!` in `ConservativeRegriddingOceananigansExt`.
+flat vector over the `Nx × Ny` surface cells. Calls `remapping.mirror_fold!`, the
+internal `mirror_fold_partners!` of `ConservativeRegriddingOceananigansExt`.
 """
-mirror_fold_partners!(cell_values, grid::OC.ImmersedBoundaryGrid) =
-    mirror_fold_partners!(cell_values, grid.underlying_grid)
-
-function mirror_fold_partners!(cell_values, grid)
-    CROCExt = get_ConservativeRegriddingOCExt()
-    @assert !isnothing(CROCExt)
-    CROCExt.mirror_fold_partners!(cell_values, grid)
+function mirror_fold_partners!(cell_values, grid, remapping)
+    remapping.mirror_fold!(cell_values, underlying_grid(grid))
     return cell_values
 end
 

@@ -46,7 +46,18 @@ differing = [
     (n, run_versions[n], warm_versions[n]) for
     n in shared if run_versions[n] != warm_versions[n]
 ]
-mismatched = filter(t -> !haskey(ALLOWED, first(t)), differing)
+"""
+    is_stdlib(name)
+
+Whether `name` ships with Julia. A standard library's manifest entry records whatever
+Julia resolved the environment, so two manifests written by different patch releases
+disagree on `OpenBLAS_jll`, `p7zip_jll` and friends while nothing differs at run time:
+both environments load the running Julia's copy. Comparing those entries reports drift
+that cannot affect whether an image is used.
+"""
+is_stdlib(name) = isdir(joinpath(Sys.STDLIB, name))
+
+mismatched = filter(t -> !haskey(ALLOWED, first(t)) && !is_stdlib(first(t)), differing)
 
 println("compared $(length(shared)) packages present in both environments")
 for (name, runv, warmv) in differing

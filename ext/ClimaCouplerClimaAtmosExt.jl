@@ -19,7 +19,6 @@ import SurfaceFluxes as SF
 import SurfaceFluxes.Parameters as SFP
 import Thermodynamics as TD
 import Insolation
-import Insolation.Parameters: InsolationParameters
 import LinearAlgebra
 import Statistics
 import ClimaCoupler.Utilities: @timed_log
@@ -833,47 +832,67 @@ Plotting.debug_plot_fields(sim::ClimaAtmosSimulation) =
     (:w, :ρq_tot, :ρe_tot, :liquid_precipitation, :snow_precipitation)
 
 """
+    ocean_cos_zenith(date, lat, long, insolation_params)
+
+Return the cosine of the solar zenith angle at `lat` and `long` on `date`,
+floored at `eps` so that the ocean albedo regression is evaluated in its
+`cos_zenith > 0` branch at night.
+"""
+function ocean_cos_zenith(date, lat, long, insolation_params)
+    (; μ) = Insolation.insolation(date, lat, long, insolation_params)
+    # TODO: We shouldn't need this, but without this the fluxes_test fail.
+    return max(μ, eps(typeof(μ)))
+end
+
+"""
     Interfacer.set_albedos!(sim::Models.PrescribedOceanSimulation, t)
 
 Set the direct and diffuse albedos of the ocean based on the current date and
 the atmospheric wind. The albedos are calculated using the `surface_albedo_direct`
 and `surface_albedo_diffuse` functions from the `ClimaAtmos` module, so this
 is dependent on running with `ClimaAtmosSimulation` as the atmosphere simulation.
+The refractive index of water, the ocean subsurface reflectance, and the
+insolation parameters are read from the cache, where the constructor stores
+them from the coupled parameter dictionary. The albedos are updated in place,
+using `sim.cache.cos_zenith` as scratch space, so this does not allocate.
 """
 function Interfacer.set_albedos!(sim::Models.PrescribedOceanSimulation, t)
     p = sim.cache
-    FT = CC.Spaces.undertype(axes(sim.cache.T_sfc))
+    FT = CC.Spaces.undertype(axes(p.T_sfc))
 
     # Compute the current date
     current_date = t isa ITime ? date(t) : p.start_date + Dates.Second(t)
 
-    insolation_params = InsolationParameters(FT)
-
-    # Get the atmospheric wind vector and the cosine of the zenith angle
-    surface_coords = CC.Fields.coordinate_field(axes(sim.cache.T_sfc))
-    insolation_tuple = Insolation.insolation.(
-        current_date,
+    # Cosine of the solar zenith angle, computed once for both albedos. The date
+    # is passed as a tuple, since `Dates` broadcasts it as a `Ref`, which allocates.
+    surface_coords = CC.Fields.coordinate_field(axes(p.T_sfc))
+    p.cos_zenith .= ocean_cos_zenith.(
+        (current_date,),
         surface_coords.lat,
         surface_coords.long,
-        insolation_params,
+        p.insolation_params,
     )
-    cos_zenith_angle = insolation_tuple.μ
-    wind_atmos = LinearAlgebra.norm.(CC.Geometry.Covariant12Vector.(p.u_int, p.v_int)) # wind vector from components
-    λ = FT(0) # spectral wavelength (not used for now)
-    # TODO: We shouldn't need this, but without this the fluxes_test fail.
-    cos_zenith = @. max(cos_zenith_angle, eps(FT))
 
-    # Use the albedo model from ClimaAtmos
-    α_model = CA.RegressionFunctionAlbedo{FT}()
-    Interfacer.update_field!(
-        sim,
-        Val(:surface_direct_albedo),
-        CA.surface_albedo_direct(α_model).(λ, cos_zenith, wind_atmos), # this allocates
+    # Use the albedo model from ClimaAtmos, with the parameters from the
+    # coupled parameter dictionary
+    α_model = CA.RegressionFunctionAlbedo{FT}(;
+        n = p.water_refractive_index,
+        R_sub = p.ocean_subsurface_reflectance,
     )
-    Interfacer.update_field!(
-        sim,
-        Val(:surface_diffuse_albedo),
-        CA.surface_albedo_diffuse(α_model).(λ, cos_zenith, wind_atmos), # this allocates
+    α_direct_fn = CA.surface_albedo_direct(α_model)
+    α_diffuse_fn = CA.surface_albedo_diffuse(α_model)
+    λ = FT(0) # spectral wavelength (not used for now)
+
+    # The wind speed is computed from its components inside each broadcast
+    @. p.α_direct = α_direct_fn(
+        λ,
+        p.cos_zenith,
+        LinearAlgebra.norm(CC.Geometry.Covariant12Vector(p.u_int, p.v_int)),
+    )
+    @. p.α_diffuse = α_diffuse_fn(
+        λ,
+        p.cos_zenith,
+        LinearAlgebra.norm(CC.Geometry.Covariant12Vector(p.u_int, p.v_int)),
     )
 
     return nothing

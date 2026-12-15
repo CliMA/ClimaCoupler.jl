@@ -20,6 +20,19 @@ A restart with `restart_cache = false` restored the atmosphere's prognostic stat
 precomputed quantities (e.g., temperature and wind) of the initial condition, which the initial
 exchange and the first diagnostics then used. They are now recomputed from the restored state.
 
+#### Prescribed-ocean albedo parameters from the coupled parameter dictionary
+`PrescribedOceanSimulation` reads `ocean_subsurface_reflectance` and `water_refractive_index`
+from `coupled_param_dict` and stores them in its cache, and `Interfacer.set_albedos!` builds
+`ClimaAtmos.RegressionFunctionAlbedo` from them. Before, the albedo model used its built-in
+defaults and ignored these parameters. The ClimaParams defaults (`0.0` and `1.34`) equal the
+built-in ones, so results do not change unless a parameter file overrides them.
+ClimaParams defines `ocean_subsurface_reflectance` from version 1.3.9, so the compat entries
+require ClimaParams 1.3.9.
+
+`PrescribedOceanSimulation` also stores the insolation parameters from `coupled_param_dict`,
+which the atmosphere already uses, instead of building ClimaParams defaults at every call, and
+`Interfacer.set_albedos!` updates the albedos in place without allocating.
+
 #### Hemisphere-symmetric pack and MIZ sea-ice albedo
 Updated prescribed sea-ice broadband albedo to apply the hemisphere-symmetric
 pack and marginal-ice-zone (MIZ) concentration ramp unconditionally in both

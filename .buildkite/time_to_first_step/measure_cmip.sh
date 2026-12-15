@@ -15,7 +15,9 @@ use_warmup=""
 [ "${1:-}" = "--warmup" ] && use_warmup=1
 
 export JULIA_DEPOT_PATH="${CI_BUILD_DIR:-$PWD}/depot/${job_id}:${JULIA_DEPOT_PATH:-}"
-config="${CONFIG_PATH:-config/longrun_configs}/cmip_progedmf_1m.yml"
+config_name="cmip_progedmf_1m.yml"
+config="${CONFIG_PATH:-config/longrun_configs}/${config_name}"
+export TTFS_CONFIG_NAME="$config_name"
 
 # Each arm resolves in its own depot (above), so the pipeline's own
 # `add_upstream_packages.jl` step does not reach either of them. Without this, setting

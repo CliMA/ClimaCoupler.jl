@@ -1,22 +1,9 @@
 FLOAT_TYPE: "Float32"
-atmos_config_file: "config/atmos_configs/climaatmos_edonly.yml"
-initial_condition: "DecayingProfile"
-perturb_initstate: false
-coupler_toml: ["toml/cmip_coarse.toml"]
+# Atmosphere: flagship AMIP physics (prognostic EDMF, 1M microphysics, 79 levels to 60 km) at h_elem 30 (~110 km)
+atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
+coupler_toml: ["toml/amip_progedmf_1m.toml"]
 h_elem: 30
-z_elem: 30
-z_max: 30000.0
-dz_bottom: 500.0
-dz_top: 6350.0
-hyperdiff: "CAM_SE"
-tracer_nonnegativity_method: "vertical_water_borrowing"
-rad: "allsky"
-cloud_inhomogeneity_in_sw_radiation: false
-prescribed_aerosols: []
-aerosol_radiation: false
-time_varying_trace_gases: []
-non_orographic_gravity_wave: false
-orographic_gravity_wave: ~
+radiation_reset_rng_seed: true
 land_model: "integrated"
 lai_source: "modis_monthly_climatology"
 ice_model: "clima_seaice"

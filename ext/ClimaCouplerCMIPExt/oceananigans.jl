@@ -426,6 +426,8 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
             F_sh = CC.Fields.zeros(boundary_space),
             F_lh = CC.Fields.zeros(boundary_space),
             F_turb_moisture = CC.Fields.zeros(boundary_space),
+            T_2m = CC.Fields.zeros(boundary_space),
+            q_2m = CC.Fields.zeros(boundary_space),
         )
         flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh)
     else
@@ -574,6 +576,9 @@ end
 NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::Float64)
     # `round(Int, ...)` tolerates floating point drift less than `model_dt / 2`
     n_steps = round(Int, (t - sim.ocean.model.clock.time) / sim.model_Δt)
+    # Recompute halos, tendencies, and diagnostics from the temperature the ocean–sea ice
+    # fluxes adjusted since the last step.
+    n_steps > 0 && OC.TimeSteppers.update_state!(sim.ocean.model)
     for _ in 1:n_steps
         OC.time_step!(sim.ocean, sim.model_Δt)
     end
@@ -584,6 +589,7 @@ NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::ITime)
     Δt_msec = date(t) - sim.ocean.model.clock.time
     model_Δt_msec = counter(sim.model_Δt) * Dates.Millisecond(period(sim.model_Δt))
     n_steps = div(Δt_msec, model_Δt_msec) # integer division; exact for Millisecond periods
+    n_steps > 0 && OC.TimeSteppers.update_state!(sim.ocean.model)
     for _ in 1:n_steps
         OC.time_step!(sim.ocean, float(sim.model_Δt))
     end
@@ -1001,7 +1007,7 @@ Exchange-grid form of the radiative and freshwater part of
 precipitation, and runoff onto the polygons, weight radiation and snow by the
 open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto the
 tracer flux BCs.
-Only wet polygons exist, so dry cells receive exactly nothing. Assumes the 
+Only wet polygons exist, so dry cells receive exactly nothing. Assumes the
 tracer flux BCs have just been zeroed.
 """
 NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimulation, csf)

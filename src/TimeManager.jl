@@ -179,8 +179,8 @@ end
 OrSchedule(schedules...) = OrSchedule(schedules)
 
 function (schedule::OrSchedule)(integrator)::Bool
-    # Must call *every* schedule: some of them (e.g., EveryDtSchedule) only 
-    # advance their internal state when they return true. This is why the 
+    # Must call *every* schedule: some of them (e.g., EveryDtSchedule) only
+    # advance their internal state when they return true. This is why the
     # results are collected before being reduced.
     triggered = map(s -> s(integrator), schedule.schedules)
     return any(triggered)
@@ -255,7 +255,7 @@ called with the `CoupledSimulation` as its only argument and reads the current
 time, start date, time span, and coupling time step from it.
 
 The wall time of the first call is dominated by compilation, so it is not
-measured; instead, the first measurement (between the first and second calls) is 
+measured; instead, the first measurement (between the first and second calls) is
 scaled up to estimate the compilation-free wall time of the steps before it.
 """
 struct WalltimeReporter
@@ -311,7 +311,7 @@ end
 """
     compact_time_str(seconds)
 
-Return a compact string for a duration given in `seconds` using the two largest nonzero units. 
+Return a compact string for a duration given in `seconds` using the two largest nonzero units.
 
 Example: `compact_time_str(59580.0) == "16 h 33 m"`.
 """

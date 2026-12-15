@@ -194,11 +194,86 @@ end
     @test !any(isnan, coupler_fields.F_sh)
     @test !any(isnan, coupler_fields.F_turb_moisture)
 
+    # Check that cached land screen-level values match ClimaLand's diagnostics
+    # and populate the coupler fields via `add_screen_level_values!`.
+    (; u, p, t) = land_sim.integrator
+    ref_t2m = CL.Diagnostics.compute_t2m!(nothing, u, p, t, land_sim.model)
+    ref_q2m = CL.Diagnostics.compute_q2m!(nothing, u, p, t, land_sim.model)
+    @test parent(land_sim.T_2m) == parent(ref_t2m)
+    @test parent(land_sim.q_2m) == parent(ref_q2m)
+    fill!(coupler_fields.T_2m, 0)
+    fill!(coupler_fields.q_2m, 0)
+    FluxCalculator.add_screen_level_values!(coupler_fields, land_sim)
+    @test parent(coupler_fields.T_2m) == parent(land_sim.T_2m)
+    @test parent(coupler_fields.q_2m) == parent(land_sim.q_2m)
+    @test all(isfinite, parent(coupler_fields.T_2m))
+    @test all(isfinite, parent(coupler_fields.q_2m))
+
     # Check that drivers in cache got updated
     for driver in propertynames(land_sim.integrator.p.drivers)
         # Snow and liquid precipitation are zero with this setup
         if !(driver in [:P_liq, :P_snow])
             @test getproperty(land_sim.integrator.p.drivers, driver) != zero_field
         end
+    end
+end
+
+@testset "Shared coupled parameter defaults (ClimaAtmos + ClimaLand)" begin
+    @test Interfacer.default_parameter_files(Val(:climaatmos)) ==
+          [CA.Parameters.DEFAULT_PARAMS_FILEPATH]
+    @test Interfacer.default_parameter_files(Val(:bucket)) ==
+          [CL.Parameters.DEFAULT_PARAMS_FILEPATH]
+    @test Interfacer.default_parameter_files(Val(:integrated)) ==
+          [CL.Parameters.DEFAULT_PARAMS_FILEPATH]
+    @test Interfacer.default_parameter_files(Val(:nothing)) == String[]
+
+    default_files = reduce(
+        vcat,
+        Interfacer.default_parameter_files.((
+            Val(:climaatmos),
+            Val(:integrated),
+            Val(:prescribed),
+            Val(:prescribed),
+        )),
+    )
+    cp_defaults = CP.create_toml_dict(FT)
+    coupled_pd = ClimaCoupler.SimCoordinator.build_coupled_param_dict(FT, default_files)
+
+    # ClimaAtmos default takes precedence over ClimaParams default
+    @test coupled_pd["zd_rayleigh"] == FT(40000)
+    @test coupled_pd["zd_rayleigh"] != cp_defaults["zd_rayleigh"]
+    # ClimaLand defaults take precedence over ClimaParams defaults
+    @test coupled_pd["snow_scalar_roughness_length"] == FT(0.001)
+    @test coupled_pd["snow_scalar_roughness_length"] !=
+          cp_defaults["snow_scalar_roughness_length"]
+    @test coupled_pd["canopy_emissivity"] == FT(0.98)
+    @test coupled_pd["canopy_emissivity"] != cp_defaults["canopy_emissivity"]
+    @test isempty(coupled_pd.override_dict)
+
+    # coupler_toml overrides take precedence over both component defaults
+    mktempdir() do dir
+        override_path = joinpath(dir, "override.toml")
+        write(
+            override_path,
+            """
+            [zd_rayleigh]
+            value = 35000.0
+            type = "float"
+
+            [canopy_emissivity]
+            value = 0.95
+            type = "float"
+            """,
+        )
+        coupled_pd_ovr = ClimaCoupler.SimCoordinator.build_coupled_param_dict(
+            FT,
+            default_files,
+            [override_path],
+        )
+        @test coupled_pd_ovr["zd_rayleigh"] == FT(35000)
+        @test coupled_pd_ovr["canopy_emissivity"] == FT(0.95)
+        @test coupled_pd_ovr["snow_scalar_roughness_length"] == FT(0.001)
+        @test Set(keys(coupled_pd_ovr.override_dict)) ==
+              Set(["zd_rayleigh", "canopy_emissivity"])
     end
 end

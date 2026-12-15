@@ -193,6 +193,9 @@ default_coupler_fields() = [
     # fields used to compute radiation in the atmosphere
     :emissivity,
     :T_sfc,
+    # screen-level (2 m) temperature and humidity from the profiles of the flux solves
+    :T_2m,
+    :q_2m,
     # fields used for water fluxes and tracking water conservation
     :P_liq,
     :P_snow,
@@ -825,6 +828,15 @@ Note that the atmosphere model cannot be nothing.
 """
 AtmosSimulation(::Val{model_type}; kwargs...) where {model_type} =
     error("Unknown atmosphere model type: $model_type. Valid options are: :climaatmos")
+
+"""
+    default_parameter_files(::Val{model_type})
+
+Return the default parameter TOML files for the component model `model_type`.
+Defaults to `String[]`; component extensions specialize this for models with
+package-bundled default parameter files.
+"""
+default_parameter_files(::Val) = String[]
 
 """
     boundary_space(sim::CoupledSimulation)

@@ -102,7 +102,7 @@ Helper function to set initial conditions using the provided set_ic! function.
 
 
 The land model expects a reasonable guess for surface temperature to be set before the set_ic! function
-is called, which is why we have this wrapper. This is used to make reasonable guesses for 
+is called, which is why we have this wrapper. This is used to make reasonable guesses for
 initial conditions for certain prognostic variables. Note that if the state Y is saved and used
 as initial conditions, this would not
 be required. We also use it to set the cache variables
@@ -130,13 +130,13 @@ end
 """
     _coupler_set_ic!(Y, p, t, model::LandModel, T_sfc, surface_elevation, set_ic!)
 
-Helper function to set initial conditions using the provided set_ic! function. 
+Helper function to set initial conditions using the provided set_ic! function.
 We also use it to set the cache variables
 required to compute radiation in the atmosphere.
 
-The land model expects a reasonable guess for air temperature, air pressure, air specific humidity 
+The land model expects a reasonable guess for air temperature, air pressure, air specific humidity
 and co2 fraction to be set before the set_ic! function
-is called, which is why we have this wrapper. These are used to make reasonable guesses for 
+is called, which is why we have this wrapper. These are used to make reasonable guesses for
 initial conditions for certain prognostic variables. If the below guesses do not provided
 realistic enough IC, one could also pass in the initial conditions from the atmosphere.
 Note that if the state Y is saved, these are not required at all.
@@ -167,3 +167,11 @@ function _coupler_set_ic!(Y, p, t, model::CL.LandModel, T_sfc, surface_elevation
     p.T_sfc .= Y.canopy.energy.T
     p.ϵ_sfc .= 1
 end
+
+"""
+    Interfacer.default_parameter_files(::Union{Val{:bucket}, Val{:integrated}})
+
+Return the ClimaLand default parameter file.
+"""
+Interfacer.default_parameter_files(::Union{Val{:bucket}, Val{:integrated}}) =
+    [LP.DEFAULT_PARAMS_FILEPATH]

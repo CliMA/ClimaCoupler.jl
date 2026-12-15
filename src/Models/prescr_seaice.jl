@@ -43,9 +43,12 @@ Base.@kwdef struct IceSlabParameters{FT <: AbstractFloat}
     z0b::FT                 # roughness length for tracers [m]
     T_freeze::FT            # freezing/melting temperature of sea-ice surface [K]
     k_ice::FT               # thermal conductivity of sea ice [W / m / K] (less in HM71)
-    α_cold::FT              # cold snow-covered sea-ice albedo
-    α_melt_nh::FT           # NH summer melt-pond sea-ice albedo at T_freeze
-    α_melt_sh::FT           # SH summer wet-snow sea-ice albedo at T_freeze
+    α_cold_nh::FT           # NH cold snow-covered pack sea-ice albedo
+    α_cold_sh::FT           # SH cold snow-covered pack sea-ice albedo
+    α_melt_nh::FT           # NH summer melt-pond pack sea-ice albedo at T_freeze
+    α_melt_sh::FT           # SH summer wet-snow pack sea-ice albedo at T_freeze
+    α_thin::FT              # zero-concentration MIZ thin-ice albedo floor
+    sic_pack::FT            # non-land SIC threshold for consolidated pack albedo
     ΔT_melt::FT             # temperature range below T_freeze over which albedo ramps [K]
     ϵ::FT                   # emissivity of sea ice
     σ::FT                   # Stefan-Boltzmann constant [W / m2 / K4]
@@ -58,9 +61,10 @@ Base.broadcastable(p::IceSlabParameters) = tuple(p)
     IceSlabParameters{FT}(coupled_param_dict; h_nh = FT(2), h_sh = FT(1),
                           ρ = FT(900), c = FT(2100), T_base = FT(271.2),
                           z0m = FT(1e-4), z0b = FT(1e-4), T_freeze = FT(273.15),
-                          k_ice = FT(2), α_cold = FT(0.78), α_melt_nh = FT(0.55),
-                          α_melt_sh = FT(0.72), ΔT_melt = FT(3), ϵ = FT(1),
-                          T_sfc_min = FT(200))
+                          k_ice = FT(2), α_cold_nh = FT(0.78), α_cold_sh = FT(0.68),
+                          α_melt_nh = FT(0.55), α_melt_sh = FT(0.62),
+                          α_thin = FT(0.45), sic_pack = FT(0.85),
+                          ΔT_melt = FT(3), ϵ = FT(1), T_sfc_min = FT(200))
 
 Initialize the `IceSlabParameters` object with the coupled parameters.
 
@@ -75,12 +79,18 @@ Initialize the `IceSlabParameters` object with the coupled parameters.
 - `z0b`: roughness length for tracers [m] (default: 1e-4)
 - `T_freeze`: melting temperature of sea-ice surface [K] (default: 273.15)
 - `k_ice`: thermal conductivity of sea ice [W / m / K] (default: 2)
-- `α_cold`: cold snow-covered sea-ice albedo for `T_sfc ≤ T_freeze - ΔT_melt`
-  (default: 0.78)
-- `α_melt_nh`: Northern Hemisphere (`lat ≥ 0`) sea-ice albedo with melt ponds at
-  `T_sfc = T_freeze` (default: 0.55)
-- `α_melt_sh`: Southern Hemisphere (`lat < 0`) summer wet-snow sea-ice albedo at
-  `T_sfc = T_freeze` (default: 0.72)
+- `α_cold_nh`: Northern Hemisphere (`lat ≥ 0`) cold snow-covered pack sea-ice
+  albedo for `T_sfc ≤ T_freeze - ΔT_melt` (default: 0.78)
+- `α_cold_sh`: Southern Hemisphere (`lat < 0`) cold snow-covered pack sea-ice
+  albedo for `T_sfc ≤ T_freeze - ΔT_melt` (default: 0.68)
+- `α_melt_nh`: Northern Hemisphere (`lat ≥ 0`) summer melt-pond pack sea-ice
+  albedo at `T_sfc = T_freeze` (default: 0.55)
+- `α_melt_sh`: Southern Hemisphere (`lat < 0`) summer wet-snow pack sea-ice
+  albedo at `T_sfc = T_freeze` (default: 0.62)
+- `α_thin`: zero-concentration marginal-ice-zone (MIZ) thin-ice albedo floor
+  (default: 0.45)
+- `sic_pack`: non-land sea-ice concentration threshold above which consolidated
+  pack albedo applies (default: 0.85)
 - `ΔT_melt`: melt-ramp width below `T_freeze` [K] (default: 3)
 - `ϵ`: emissivity of sea ice (default: 1)
 - `T_sfc_min`: minimum allowed surface temperature [K] (default: 200)
@@ -99,9 +109,12 @@ function IceSlabParameters{FT}(
     z0b = FT(1e-4),
     T_freeze = FT(273.15),
     k_ice = FT(2),
-    α_cold = FT(0.78),
+    α_cold_nh = FT(0.78),
+    α_cold_sh = FT(0.68),
     α_melt_nh = FT(0.55),
-    α_melt_sh = FT(0.72),
+    α_melt_sh = FT(0.62),
+    α_thin = FT(0.45),
+    sic_pack = FT(0.85),
     ΔT_melt = FT(3),
     ϵ = FT(1),
     T_sfc_min = FT(200),
@@ -116,9 +129,12 @@ function IceSlabParameters{FT}(
         z0b,
         T_freeze,
         k_ice,
-        α_cold,
-        α_melt_nh,
-        α_melt_sh,
+        α_cold_nh = FT(α_cold_nh),
+        α_cold_sh = FT(α_cold_sh),
+        α_melt_nh = FT(α_melt_nh),
+        α_melt_sh = FT(α_melt_sh),
+        α_thin = FT(α_thin),
+        sic_pack = FT(sic_pack),
         ΔT_melt,
         ϵ,
         σ = coupled_param_dict["stefan_boltzmann_constant"],
@@ -137,9 +153,19 @@ ice_thickness(lat::FT, params::IceSlabParameters{FT}) where {FT} =
     ifelse(lat < zero(FT), params.h_sh, params.h_nh)
 
 """
+    ice_cold_albedo(lat, params::IceSlabParameters)
+
+Prescribed cold snow-covered pack sea-ice albedo at latitude `lat` [degrees]:
+`params.α_cold_nh` in the Northern Hemisphere (`lat ≥ 0`) and `params.α_cold_sh`
+in the Southern Hemisphere (`lat < 0`).
+"""
+ice_cold_albedo(lat::FT, params::IceSlabParameters{FT}) where {FT} =
+    ifelse(lat < zero(FT), params.α_cold_sh, params.α_cold_nh)
+
+"""
     ice_melt_albedo(lat, params::IceSlabParameters)
 
-Prescribed summer melt sea-ice albedo at latitude `lat` [degrees]:
+Prescribed summer melt pack sea-ice albedo at latitude `lat` [degrees]:
 `params.α_melt_nh` in the Northern Hemisphere (`lat ≥ 0`, where surface melt
 ponds form) and `params.α_melt_sh` in the Southern Hemisphere (`lat < 0`, where
 snow cover largely persists through summer).
@@ -242,6 +268,7 @@ end
         stepper = CTS.RK4(),
         sic_path::Union{Nothing, String} = nothing,
         binary_area_fraction::Bool = true,
+        domain_type::String = "global",
         extra_kwargs...,
     ) where {FT}
 
@@ -426,22 +453,24 @@ function read_sic_data!(integrator)
         p.domain_type,
     )
     @. u.T_bulk = ifelse(p.area_fraction ≈ zero(FT), p.params.T_base, u.T_bulk)
+    # `p.α_sfc` stays cached across integrator substeps and refreshes at the
+    # coupling step in `Interfacer.step!` to keep sea-ice and atmos SW aligned.
     return nothing
 end
 
 """
     ice_surface_albedo(T_sfc, T_freeze, ΔT_melt, α_cold, α_melt)
 
-Sea-ice broadband surface albedo as a continuous linear ramp between cold
+Sea-ice broadband pack albedo as a continuous linear ramp between cold
 snow-covered sea ice (`α_cold` for `T_sfc ≤ T_freeze - ΔT_melt`) and summer
 melting sea ice (`α_melt` at `T_sfc = T_freeze`).
 
 The piecewise-linear temperature ramp follows the standard single-slab GCM
 parameterization of [Ingram et al. (1989)](https://doi.org/10.1029/JD094iD06p08609)
 and [Briegleb et al. (2004)](https://doi.org/10.5065/D65Q4T4Z), with default
-effective pack-ice parameters (`α_cold = 0.78`, `α_melt_nh = 0.55`,
-`α_melt_sh = 0.72`, `ΔT_melt = 3 K`) calibrated against CERES EBAF surface
-radiative fluxes and Brandt et al. (2005).
+effective pack-ice parameters (`α_cold_nh = 0.78`, `α_melt_nh = 0.55`,
+`α_cold_sh = 0.68`, `α_melt_sh = 0.62`, `ΔT_melt = 3 K`) calibrated against
+CERES EBAF surface radiative fluxes and [Brandt et al. (2005)](https://doi.org/10.1175/JCLI3489.1).
 """
 function ice_surface_albedo(
     T_sfc::FT,
@@ -455,21 +484,66 @@ function ice_surface_albedo(
 end
 
 """
+    ice_surface_albedo(lat, T_sfc, area_fraction, land_fraction, params)
+
+Pointwise sea-ice broadband albedo `[-]` at latitude `lat` [degrees], surface
+temperature `T_sfc` [K], and dimensionless grid-cell `area_fraction` and
+`land_fraction` `[-]`.
+
+Computes the consolidated pack albedo
+`α_pack = ice_surface_albedo(T_sfc, T_freeze, ΔT_melt, ice_cold_albedo(lat, params), ice_melt_albedo(lat, params))`
+and ramps linearly across the marginal ice zone (`0 ≤ sic_eff < sic_pack`) from
+`α_thin_eff = min(α_thin, α_pack)` up to `α_pack`, where
+`sic_eff = clamp(area_fraction / (1 - land_fraction), 0, 1)` is the non-land
+ice fraction (`0` where `1 - land_fraction ≤ eps(FT)`).
+"""
+@inline function ice_surface_albedo(
+    lat::FT,
+    T_sfc::FT,
+    area_fraction::FT,
+    land_fraction::FT,
+    params::IceSlabParameters{FT},
+) where {FT}
+    (; T_freeze, ΔT_melt, α_thin, sic_pack) = params
+    α_pack = ice_surface_albedo(
+        T_sfc,
+        T_freeze,
+        ΔT_melt,
+        ice_cold_albedo(lat, params),
+        ice_melt_albedo(lat, params),
+    )
+    ocean_frac = one(FT) - land_fraction
+    safe_ocean = ifelse(ocean_frac > eps(FT), ocean_frac, one(FT))
+    sic_eff = ifelse(
+        ocean_frac > eps(FT),
+        clamp(area_fraction / safe_ocean, zero(FT), one(FT)),
+        zero(FT),
+    )
+    α_thin_eff = min(α_thin, α_pack)
+    return ifelse(
+        sic_eff >= sic_pack,
+        α_pack,
+        α_thin_eff + (α_pack - α_thin_eff) * clamp(sic_eff / sic_pack, zero(FT), one(FT)),
+    )
+end
+
+"""
     update_ice_albedo!(u, p)
 
 Update the cached sea-ice surface albedo `p.α_sfc` in-place from the current
-prognostic bulk temperature `u.T_bulk` and the hemispheric melt albedo
-[`ice_melt_albedo`](@ref), evaluated from each point's latitude.
+prognostic bulk temperature `u.T_bulk`, latitude, `p.area_fraction`, and
+`p.land_fraction` via [`ice_surface_albedo`](@ref).
 """
 function update_ice_albedo!(u, p)
-    (; T_base, T_sfc_min, T_freeze, ΔT_melt, α_cold) = p.params
+    params = p.params
+    (; T_base, T_sfc_min, T_freeze) = params
     lats = CC.Fields.coordinate_field(axes(u.T_bulk)).lat
     @. p.α_sfc = ice_surface_albedo(
+        lats,
         ice_surface_temperature(u.T_bulk, T_base, T_sfc_min, T_freeze),
-        T_freeze,
-        ΔT_melt,
-        α_cold,
-        ice_melt_albedo(lats, p.params),
+        p.area_fraction,
+        p.land_fraction,
+        params,
     )
     return nothing
 end
@@ -679,13 +753,7 @@ function Checkpointer.get_model_cache(sim::PrescribedIceSimulation)
     return sim.integrator.p
 end
 
-function Checkpointer.restore_cache!(sim::PrescribedIceSimulation, new_cache)
-    old_cache = Checkpointer.get_model_cache(sim)
-    for p in propertynames(old_cache)
-        if getproperty(old_cache, p) isa CC.Fields.Field
-            ArrayType = ClimaComms.array_type(getproperty(old_cache, p))
-            parent(getproperty(old_cache, p)) .=
-                ArrayType(parent(getproperty(new_cache, p)))
-        end
-    end
+# Parameters and the timestep are set by the restarted run
+function Checkpointer.get_cache_ignore(::PrescribedIceSimulation)
+    return Set([:dss_buffer, :dt, :params, :thermo_params])
 end

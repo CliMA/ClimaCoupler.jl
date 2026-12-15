@@ -1,5 +1,5 @@
 """
-    ClimaLandSimulation{M, I, A}
+    ClimaLandSimulation{M, I, A, S, OW}
 
 The integrated ClimaLand model simulation object.
 
@@ -7,13 +7,30 @@ It contains the following objects:
 - `model::M`: The `ClimaLand.LandModel`.
 - `integrator::I`: The integrator used in timestepping this model.
 - `area_fraction::A`: A ClimaCore Field on the boundary space representing the surface area fraction of this component model.
+- `T_2m::S`: Screen-level air temperature [K] on the land surface space, ClimaLand's `t2m`
+  diagnostic of the last land step.
+- `q_2m::S`: Screen-level specific humidity [kg/kg] on the land surface space, ClimaLand's
+  `q2m` diagnostic of the last land step.
 - `output_writer::OW`: The diagnostic output writer.
+
+ClimaLand evaluates `t2m` and `q2m` on demand from the flux solves stored in its cache and
+the atmospheric forcing in its cache field `p.drivers`. The coupler evaluates them right
+after each land step, while `p.drivers` still holds the forcing of those solves (when the
+land steps every coupling step), and keeps them in `T_2m` and `q_2m` because `exchange!`
+overwrites `p.drivers` before `turbulent_fluxes!` adds them to the coupler fields.
 """
-struct ClimaLandSimulation{M <: CL.LandModel, I, A <: CC.Fields.Field, OW} <:
-       Interfacer.AbstractImplicitFluxSimulation
+struct ClimaLandSimulation{
+    M <: CL.LandModel,
+    I,
+    A <: CC.Fields.Field,
+    S <: CC.Fields.Field,
+    OW,
+} <: Interfacer.AbstractImplicitFluxSimulation
     model::M
     integrator::I
     area_fraction::A
+    T_2m::S
+    q_2m::S
     output_writer::OW
 end
 
@@ -43,7 +60,7 @@ end
         atmos_h,
         initial_T,
         use_land_diagnostics::Bool = true,
-        parameter_files = [],
+        coupled_param_dict = LP.create_toml_dict(FT),
         era5_initial_condition_dir::Union{Nothing,String} = nothing,
         lai_source::String = "modis_monthly",
         gustiness::FT = FT(1),
@@ -87,17 +104,14 @@ function ClimaLandSimulation(
     use_land_diagnostics::Bool = true,
     land_diagnostics_period::Symbol = :monthly,
     land_diagnostics_reduction::Symbol = :average,
-    coupled_param_dict = CP.create_toml_dict(FT),
+    coupled_param_dict = LP.create_toml_dict(FT),
     era5_initial_condition_dir::Union{Nothing, String} = nothing,
     lai_source::String = "modis_monthly",
     gustiness::FT = FT(1),
     dt_drivers::ITime = ITime(3600),
     extra_kwargs...,
 ) where {FT, TT <: Union{Float64, ITime}}
-    # Get default land parameters from ClimaLand.LandParameters
-    land_toml_dict = LP.create_toml_dict(FT)
-    # Override land parameters with coupled parameters
-    toml_dict = CP.merge_override_default_values(coupled_param_dict, land_toml_dict)
+    toml_dict = coupled_param_dict
 
     # Note that this does not take into account topography of the surface, which is OK for this land model.
     # But it must be taken into account when computing surface fluxes, for Δz.
@@ -262,6 +276,8 @@ function ClimaLandSimulation(
         simulation.model,
         simulation._integrator,
         area_fraction,
+        CC.Fields.zeros(surface_space),
+        CC.Fields.zeros(surface_space),
         output_writer,
     )
 end
@@ -289,17 +305,15 @@ Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:roughness_model}) = :const
     Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:runoff})
 
 Return the total (surface plus subsurface) soil runoff as a liquid water mass flux
-[kg m⁻² s⁻¹]. Only `TOPMODELRunoff` is supported. The result is stored in the land
-cache's `scratch1`, which land updates overwrite.
+[kg m⁻² s⁻¹]. The result is stored in the land cache's `scratch1`, which land
+updates overwrite.
 """
 function Interfacer.get_field(sim::ClimaLandSimulation, ::Val{:runoff})
     (; u, p) = sim.integrator
     (; parameters, boundary_conditions) = sim.model.soil
     ρ_liq = LP.ρ_cloud_liq(parameters.earth_param_set)
-    runoff_model = boundary_conditions.top.runoff
-    surface_runoff = CL.Soil.Runoff.get_surface_runoff(runoff_model, u, p)
-    subsurface_runoff = CL.Soil.Runoff.get_subsurface_runoff(runoff_model, u, p)
-    @. p.scratch1 = ρ_liq * (surface_runoff + subsurface_runoff)
+    runoff = CL.Soil.Runoff.get_total_runoff(boundary_conditions.top.runoff, u, p)
+    p.scratch1 .= ρ_liq .* runoff
     return p.scratch1
 end
 
@@ -427,23 +441,16 @@ function Checkpointer.get_model_cache(sim::ClimaLandSimulation)
     return sim.integrator.p
 end
 
-function Checkpointer.restore_cache!(sim::ClimaLandSimulation, new_cache)
-    old_cache = Checkpointer.get_model_cache(sim)
-    comms_ctx = ClimaComms.context(sim.model.soil)
-    Checkpointer.restore!(
-        old_cache,
-        new_cache,
-        comms_ctx,
-        ignore = Set([
-            :dss_buffer_2d,
-            :dss_buffer_3d,
-            :scratch1,
-            :scratch2,
-            :scratch3,
-            :sfc_scratch,
-            :subsfc_scratch,
-        ]),
-    )
+function Checkpointer.get_cache_ignore(::ClimaLandSimulation)
+    return Set([
+        :dss_buffer_2d,
+        :dss_buffer_3d,
+        :scratch1,
+        :scratch2,
+        :scratch3,
+        :sfc_scratch,
+        :subsfc_scratch,
+    ])
 end
 
 ## Extend functions for land-specific flux calculation
@@ -465,10 +472,13 @@ them to get the total fluxes for the integrated land model, and update the coupl
 
 Because the integrated land model is composed of multiple sub-components, the
 fluxes are computed for each sub-component and then combined here to get the total for this model.
-The land model cache contains the computed fluxes for each sub-component.
+The land model cache contains the computed fluxes for each sub-component. This function also
+updates `sim.T_2m` and `sim.q_2m` from the Monin-Obukhov profiles of the sub-component flux
+solves.
 
 # Arguments
-- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux fields: `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`.
+- `csf`: [CC.Fields.Field] containing a NamedTuple of turbulent flux and screen-level
+  fields: `F_turb_ρτxz`, `F_turb_ρτyz`, `F_lh`, `F_sh`, `F_turb_moisture`, `T_2m`, `q_2m`.
 - `sim`: [ClimaLandSimulation] the integrated land simulation to compute fluxes for.
 - `atmos_sim`: [Interfacer.AbstractAtmosSimulation] the atmosphere simulation to compute fluxes with.
 - `thermo_params`: [ClimaParams.ThermodynamicParameters] the thermodynamic parameters for the simulation.
@@ -552,6 +562,42 @@ function FluxCalculator.compute_surface_fluxes!(
         ifelse(area_fraction == 0, zero(csf.scalar_temp1), csf.scalar_temp1)
     @. csf.F_turb_ρτyz += csf.scalar_temp1 * area_fraction
 
+    # The screen-level values are reconstructed here so that when land steps
+    # each coupling step (`dt_land <= Δt_cpl`), `p.drivers` still matches the
+    # flux solves of the completed step before `exchange!` overwrites it.
+    update_screen_level!(sim)
+
+    return nothing
+end
+
+# Store in `sim.T_2m` and `sim.q_2m` ClimaLand's screen-level temperature and
+# humidity of the last land step, its `t2m` and `q2m` diagnostics: the mean over
+# soil, canopy, and snow, weighted by area fraction and heat conductance, of the
+# profiles of their flux solves.
+function update_screen_level!(sim::ClimaLandSimulation)
+    (; u, p) = sim.integrator
+    CL.Diagnostics.compute_screen_level!(sim.T_2m, u, p, Val(:T), sim.model)
+    CL.Diagnostics.compute_screen_level!(sim.q_2m, u, p, Val(:q), sim.model)
+    return nothing
+end
+
+"""
+    FluxCalculator.add_screen_level_values!(csf, sim::ClimaLandSimulation)
+
+Add the area-weighted screen-level values cached on `sim` (`sim.T_2m`, `sim.q_2m`)
+from the Monin-Obukhov profiles of the last land step's flux solves to `csf.T_2m`
+and `csf.q_2m`, remapping them to the boundary space in `csf.scalar_temp1` and
+`csf.scalar_temp2`.
+"""
+function FluxCalculator.add_screen_level_values!(csf, sim::ClimaLandSimulation)
+    Interfacer.remap!(csf.scalar_temp1, sim.T_2m)
+    Interfacer.remap!(csf.scalar_temp2, sim.q_2m)
+    FluxCalculator.add_screen_level_values!(
+        csf,
+        Interfacer.get_field(sim, Val(:area_fraction)),
+        csf.scalar_temp1,
+        csf.scalar_temp2,
+    )
     return nothing
 end
 
@@ -575,6 +621,7 @@ function Interfacer.set_cache!(sim::ClimaLandSimulation, csf)
     Interfacer.remap!(sim.model.soil.boundary_conditions.top.atmos.h, csf.height_delta)
     Interfacer.remap!(sim.model.canopy.boundary_conditions.atmos.h, csf.height_delta)
     Interfacer.remap!(sim.model.snow.boundary_conditions.atmos.h, csf.height_delta)
+    update_screen_level!(sim)
     return nothing
 end
 
@@ -583,7 +630,7 @@ end
 
 Extension of `Interfacer.progress` for the integrated ClimaLand model.
 
-Output some useful stats with a frequency determined by the `land_progress_interval` 
+Output some useful stats with a frequency determined by the `land_progress_interval`
 config option.
 """
 function Interfacer.progress(land_sim::ClimaLandSimulation, cs)

@@ -4,6 +4,82 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Restarted CMIP runs match uninterrupted runs
+The Oceananigans ocean and ClimaSeaIce checkpoint a cache with the forcing the coupler writes for
+their next step, the running flux sums on the exchange grid, and the ocean–sea ice interface
+temperature, so a CMIP restart with `restart_cache = true` continues the run it restarts from.
+  - The coupler calls `update_state!` before the ocean steps. The ocean–sea ice fluxes set
+    freezing ocean temperatures to the freezing point after the ocean's last `update_state!`, so
+    the first stage of the next step used halos, pressure, closure diffusivities, and momentum
+    tendencies from before that change. Results change where frazil ice forms.
+  - **Breaking:** CMIP checkpoints written before this change cannot be restored with
+    `restart_cache = true`.
+
+#### Restarts without the cache recompute the atmosphere's precomputed quantities
+A restart with `restart_cache = false` restored the atmosphere's prognostic state but kept the
+precomputed quantities (e.g., temperature and wind) of the initial condition, which the initial
+exchange and the first diagnostics then used. They are now recomputed from the restored state.
+
+#### Prescribed-ocean albedo parameters from the coupled parameter dictionary
+`PrescribedOceanSimulation` reads `ocean_subsurface_reflectance` and `water_refractive_index`
+from `coupled_param_dict` and stores them in its cache, and `Interfacer.set_albedos!` builds
+`ClimaAtmos.RegressionFunctionAlbedo` from them. Before, the albedo model used its built-in
+defaults and ignored these parameters. The ClimaParams defaults (`0.0` and `1.34`) equal the
+built-in ones, so results do not change unless a parameter file overrides them.
+ClimaParams defines `ocean_subsurface_reflectance` from version 1.3.9, so the compat entries
+require ClimaParams 1.3.9.
+
+`PrescribedOceanSimulation` also stores the insolation parameters from `coupled_param_dict`,
+which the atmosphere already uses, instead of building ClimaParams defaults at every call, and
+`Interfacer.set_albedos!` updates the albedos in place without allocating.
+
+#### Hemisphere-symmetric pack and MIZ sea-ice albedo
+Updated prescribed sea-ice broadband albedo to apply the hemisphere-symmetric
+pack and marginal-ice-zone (MIZ) concentration ramp unconditionally in both
+hemispheres (`α_cold_nh = 0.78`, `α_melt_nh = 0.55`, `α_cold_sh = 0.68`,
+`α_melt_sh = 0.62`, `α_thin = 0.45`, `sic_pack = 0.85`), removing the
+`--seaice_sh_miz_albedo` / `sh_miz_albedo` option
+([#2272](https://github.com/CliMA/ClimaCoupler.jl/pull/2272)).
+
+#### Require ClimaCore 1.2
+The exchange-grid fluxes use ClimaCore's weighted DSS (`Utilities.apply_dss!`) instead of a
+scalar version built on ClimaCore's internal DSS functions, which ClimaCore 1.2 removes. The
+weighted DSS of ClimaCore 1.2 reads no local geometry for scalar fields, so the compat entries
+require ClimaCore 1.2.
+
+#### Checkpoint every model cache with `CacheIterator`
+The caches of the land, prescribed ocean, and prescribed sea-ice simulations are checkpointed
+object by object with `Checkpointer.CacheIterator`, as the atmosphere cache already was, instead
+of as a whole cache.
+  - **Breaking:** `Checkpointer.restore_cache!` has one method for all component models, which
+    receives the vector of objects saved by `Checkpointer.get_model_cache_to_checkpoint`.
+    Component models no longer define their own.
+  - **Breaking:** `Checkpointer.restart_model_cache!` and `Checkpointer.restore_cache!` take the
+    comms context as a third argument.
+  - **Breaking:** land, prescribed ocean, and prescribed sea-ice cache checkpoints written before
+    this change cannot be restored with `restart_cache = true`.
+
+#### Screen-level temperature and humidity
+`turbulent_fluxes!` stores the air temperature `T_2m` and specific humidity `q_2m` 2 m above
+the apparent sink for heat in the coupler fields, area-weighted over the surfaces. Over
+surfaces whose fluxes the coupler computes, they come from the profiles of the SurfaceFluxes
+solve (`SurfaceFluxes.screen_level_values`, hence SurfaceFluxes 1.5 or later); over land,
+from ClimaLand's reconstruction of the profiles of its flux solves
+(`ClimaLand.screen_level_values`; ClimaLand 1.17.1 or later evaluates the `t2m` and `q2m` of
+the integrated land model without allocating). `ClimaAtmosSimulation` receives `T_2m` (hence
+ClimaAtmos 0.43.2 or later), so `tas` in coupled runs reports the 2 m air temperature, and
+the coupler diagnostics include `huss`. Coupler checkpoints written before this change lack
+`T_2m` and `q_2m` and cannot be restored.
+
+#### Seawater saturation specific humidity over ocean
+The surface specific humidity over ocean (`:coare3` roughness) surfaces is
+`Thermodynamics.q_vap_saturation_seawater`: the saturation specific humidity over liquid water
+times the mole fraction of water in seawater (the ClimaParams parameter
+`mole_fraction_of_water_in_seawater`, 0.98), for the lowering of the saturation vapor pressure
+by sea salt (Raoult's law), as in the ClimaOcean OMIP configuration. It uses the saturation
+vapor pressure over liquid water below 0 °C too. The latent heat flux over ocean is lower for
+the same atmospheric and surface state.
+
 #### Add land runoff to the ocean
 `FieldExchanger.import_runoff!` integrates runoff leaving the integrated land model (surface plus
 subsurface) over the land area each coupling step and spreads it uniformly over the ocean
@@ -58,6 +134,15 @@ follows rather than summing them.
 #### Average ClimaAtmos precipitation over the atmosphere steps of a coupling step
 The `liquid_precipitation` and `snow_precipitation` that `ClimaAtmosSimulation` passes to the surfaces
 are the mean over the atmosphere steps taken in one coupling step, not just the last value.
+
+#### Component parameter defaults (behavior change)
+All components now share one set of parameters: ClimaParams defaults, then ClimaAtmos
+and ClimaLand defaults (overlapping names error), then `coupler_toml`.
+- Land: ClimaLand's default parameters now take precedence over ClimaParams defaults, which
+  changes land physics.
+- Atmosphere: ClimaAtmos's `toml/default_parameters.toml` is now included in the shared
+  defaults. Setting `toml` in an atmosphere config file is
+  no longer supported; use `coupler_toml` instead.
 
 #### Use `update_constrain_state_every: "step"` for 0M ProgEDMF
 `config/atmos_configs/climaatmos_progedmf.yml` sets `update_constrain_state_every: "step"` (the previous
@@ -151,8 +236,8 @@ New `ocean_float_type` (`Float64` by default) and `ocean_vertical_levels` (60 by
 Oceananigans float type and number of levels.
 
 #### Reflect diffuse shortwave with the diffuse albedo over the Oceananigans ocean
-The ocean now imports the diffuse shortwave as the coupler field `SW_d_diffuse`, averaged with the 
-other radiation when the ocean steps more slowly than the coupler. Coupler checkpoints written before 
+The ocean now imports the diffuse shortwave as the coupler field `SW_d_diffuse`, averaged with the
+other radiation when the ocean steps more slowly than the coupler. Coupler checkpoints written before
 this change have no `SW_d_diffuse` and cannot be restored.
 
 #### Separate output interval for 3D ocean diagnostics

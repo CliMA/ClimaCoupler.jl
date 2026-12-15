@@ -1,4 +1,4 @@
-# Resolution-aware subgrid variance (default 1/12) 
+# Resolution-aware subgrid variance (default 1/12)
 [sgs_variance_geometric_coeff]
 value = 0.0026041666666666665
 type = "float"

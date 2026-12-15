@@ -19,7 +19,6 @@ import SurfaceFluxes as SF
 import SurfaceFluxes.Parameters as SFP
 import Thermodynamics as TD
 import Insolation
-import Insolation.Parameters: InsolationParameters
 import LinearAlgebra
 import Statistics
 import ClimaCoupler.Utilities: @timed_log
@@ -164,28 +163,16 @@ function Checkpointer.get_model_cache(sim::ClimaAtmosSimulation)
 end
 
 """
-    Checkpointer.restore_cache!(sim::ClimaAtmosSimulation, cache_vec)
+    Checkpointer.restart_model_state!(sim::ClimaAtmosSimulation, input_file, comms_ctx)
 
-Restore the cache in `sim` using `cache_vec` saved from
-`checkpoint_model_cache`.
-
-The atmosphere cache is saved as a vector of objects instead of being saved as
-the entire cache, as is done for the other models. This reduces the file size of
-the saved cache. See `checkpoint_model_cache` and
-`get_model_cache_to_checkpoint` for more information on how the atmosphere cache
-is saved.
+Restore the prognostic state of `sim` from `input_file` and recompute the atmosphere's
+precomputed quantities from it.
 """
-function Checkpointer.restore_cache!(sim::ClimaAtmosSimulation, cache_vec)
-    comms_ctx = ClimaComms.context(sim.integrator.u.c)
-    atmos_cache_itr = Checkpointer.CacheIterator(sim)
-    # This assumes that the traversals over the two atmos caches are the same
-    for (i, obj_restored) in enumerate(atmos_cache_itr)
-        obj_saved = cache_vec[i]
-        Checkpointer.restore!(obj_restored, obj_saved, comms_ctx; name = "", ignore = Set())
-    end
+function Checkpointer.restart_model_state!(sim::ClimaAtmosSimulation, input_file, comms_ctx)
+    @invoke Checkpointer.restart_model_state!(sim::Any, input_file::Any, comms_ctx::Any)
+    CA.set_precomputed_quantities!(sim.integrator.u, sim.integrator.p, sim.integrator.t)
     return nothing
 end
-
 
 """
 Interfacer.get_field(sim::ClimaAtmosSimulation, ::Val{:radiative_energy_flux_toa})
@@ -595,6 +582,9 @@ function FluxCalculator.update_turbulent_fluxes!(sim::ClimaAtmosSimulation, fiel
     L_MO = scalar_temp1 # rename for clarity
     Interfacer.remap!(sim.integrator.p.precomputed.sfc_conditions.obukhov_length, L_MO)
 
+    # The screen-level temperature, read by the `tas` diagnostic.
+    Interfacer.remap!(sim.integrator.p.precomputed.sfc_conditions.T_2m, fields.T_2m)
+
     return nothing
 end
 
@@ -673,7 +663,7 @@ end
 ### ClimaAtmos.jl model-specific functions (not explicitly required by ClimaCoupler.jl)
 ###
 """
-    get_atmos_config_dict(coupler_config::Dict, atmos_output_dir)
+    get_atmos_config_dict(coupler_config::Dict, atmos_output_dir, coupled_param_dict, comms_ctx)
 
 Returns the specified atmospheric configuration (`atmos_config`) overwitten by arguments
 in the coupler dictionary (`coupler_config`).
@@ -685,17 +675,11 @@ Please see the documentation of `get_coupler_config_dict` for more details about
 
 This function makes the following changes to `coupler_config` when creating `atmos_config`:
 - Renaming for consistency with ClimaAtmos.jl
-- TOML parameter file selection (see details below)
 - Setting the atmos output directory to the provided `atmos_output_dir`
 - Adding extra atmosphere diagnostics
 - Manually setting the restart file suffix
 
-The TOML parameter file to use is chosen using the following priority:
-If a coupler TOML file is provided, it is used.
-Otherwise we use an atmos TOML file if it's provided.
-If neither file is provided, the default ClimaAtmos parameters are used.
-This is analogous to the logic in `get_coupler_config_dict` for selecting
-the coupler configuration TOML file.
+The atmosphere uses `coupled_param_dict` as its parameters.
 """
 function get_atmos_config_dict(
     coupler_config::Dict,
@@ -720,27 +704,10 @@ function get_atmos_config_dict(
         coupler_config["dt"]
     atmos_config["dt"] = dt_atmos
 
-    # Set up the atmosphere parameter dictionary (`toml_dict`)
-    # If we can't find the atmos TOML file at the relative path, prepend pkgdir(ClimaAtmos)
-    atmos_toml = map(atmos_config["toml"]) do file
-        isfile(file) ? file : joinpath(pkgdir(CA), file)
-    end
-    # Use atmos toml only if coupler toml is not defined
-    coupler_toml = atmos_config["coupler_toml"]
-    toml = isempty(coupler_toml) ? atmos_toml : coupler_toml
-    if !isempty(toml)
-        @info "Overwriting Atmos parameters from input TOML file(s): $toml"
-        atmos_config["toml"] = toml
-    end
-
     # If running in SCM mode, set the atmosphere space type and lat/lon
     coupler_config["domain_type"] == "column" && (atmos_config["config"] = "column")
 
-    # Override atmos parameters with coupled parameters
     FT = atmos_config["FLOAT_TYPE"] == "Float64" ? Float64 : Float32
-    override_file = CP.merge_toml_files(atmos_config["toml"], override = true)
-    atmos_toml = CP.create_toml_dict(FT; override_file)
-    toml_dict = CP.merge_override_default_values(coupled_param_dict, atmos_toml)
 
     # Specify atmos output directory to be inside the coupler output directory.
     atmos_config["output_dir_style"] = "RemovePreexisting"
@@ -764,12 +731,12 @@ function get_atmos_config_dict(
     job_id = atmos_config["job_id"]
     config = CA.override_default_config(atmos_config)
 
-    TD = typeof(toml_dict)
+    TD = typeof(coupled_param_dict)
     PA = typeof(config)
     C = typeof(comms_ctx)
     CF = typeof(config_files)
     return CA.AtmosConfig{FT, TD, PA, C, CF}(
-        toml_dict,
+        coupled_param_dict,
         config,
         comms_ctx,
         config_files,
@@ -783,6 +750,13 @@ end
 Returns the default configuration dictionary for the ClimaAtmos model.
 """
 Input.atmos_default_config_dict() = CA.default_config_dict()
+
+"""
+    Interfacer.default_parameter_files(::Val{:climaatmos})
+
+Return the ClimaAtmos default parameter file.
+"""
+Interfacer.default_parameter_files(::Val{:climaatmos}) = [CAP.DEFAULT_PARAMS_FILEPATH]
 
 """
     get_thermo_params(sim::ClimaAtmosSimulation)
@@ -858,47 +832,67 @@ Plotting.debug_plot_fields(sim::ClimaAtmosSimulation) =
     (:w, :ρq_tot, :ρe_tot, :liquid_precipitation, :snow_precipitation)
 
 """
+    ocean_cos_zenith(date, lat, long, insolation_params)
+
+Return the cosine of the solar zenith angle at `lat` and `long` on `date`,
+floored at `eps` so that the ocean albedo regression is evaluated in its
+`cos_zenith > 0` branch at night.
+"""
+function ocean_cos_zenith(date, lat, long, insolation_params)
+    (; μ) = Insolation.insolation(date, lat, long, insolation_params)
+    # TODO: We shouldn't need this, but without this the fluxes_test fail.
+    return max(μ, eps(typeof(μ)))
+end
+
+"""
     Interfacer.set_albedos!(sim::Models.PrescribedOceanSimulation, t)
 
 Set the direct and diffuse albedos of the ocean based on the current date and
 the atmospheric wind. The albedos are calculated using the `surface_albedo_direct`
 and `surface_albedo_diffuse` functions from the `ClimaAtmos` module, so this
 is dependent on running with `ClimaAtmosSimulation` as the atmosphere simulation.
+The refractive index of water, the ocean subsurface reflectance, and the
+insolation parameters are read from the cache, where the constructor stores
+them from the coupled parameter dictionary. The albedos are updated in place,
+using `sim.cache.cos_zenith` as scratch space, so this does not allocate.
 """
 function Interfacer.set_albedos!(sim::Models.PrescribedOceanSimulation, t)
     p = sim.cache
-    FT = CC.Spaces.undertype(axes(sim.cache.T_sfc))
+    FT = CC.Spaces.undertype(axes(p.T_sfc))
 
     # Compute the current date
     current_date = t isa ITime ? date(t) : p.start_date + Dates.Second(t)
 
-    insolation_params = InsolationParameters(FT)
-
-    # Get the atmospheric wind vector and the cosine of the zenith angle
-    surface_coords = CC.Fields.coordinate_field(axes(sim.cache.T_sfc))
-    insolation_tuple = Insolation.insolation.(
-        current_date,
+    # Cosine of the solar zenith angle, computed once for both albedos. The date
+    # is passed as a tuple, since `Dates` broadcasts it as a `Ref`, which allocates.
+    surface_coords = CC.Fields.coordinate_field(axes(p.T_sfc))
+    p.cos_zenith .= ocean_cos_zenith.(
+        (current_date,),
         surface_coords.lat,
         surface_coords.long,
-        insolation_params,
+        p.insolation_params,
     )
-    cos_zenith_angle = insolation_tuple.μ
-    wind_atmos = LinearAlgebra.norm.(CC.Geometry.Covariant12Vector.(p.u_int, p.v_int)) # wind vector from components
-    λ = FT(0) # spectral wavelength (not used for now)
-    # TODO: We shouldn't need this, but without this the fluxes_test fail.
-    cos_zenith = @. max(cos_zenith_angle, eps(FT))
 
-    # Use the albedo model from ClimaAtmos
-    α_model = CA.RegressionFunctionAlbedo{FT}()
-    Interfacer.update_field!(
-        sim,
-        Val(:surface_direct_albedo),
-        CA.surface_albedo_direct(α_model).(λ, cos_zenith, wind_atmos), # this allocates
+    # Use the albedo model from ClimaAtmos, with the parameters from the
+    # coupled parameter dictionary
+    α_model = CA.RegressionFunctionAlbedo{FT}(;
+        n = p.water_refractive_index,
+        R_sub = p.ocean_subsurface_reflectance,
     )
-    Interfacer.update_field!(
-        sim,
-        Val(:surface_diffuse_albedo),
-        CA.surface_albedo_diffuse(α_model).(λ, cos_zenith, wind_atmos), # this allocates
+    α_direct_fn = CA.surface_albedo_direct(α_model)
+    α_diffuse_fn = CA.surface_albedo_diffuse(α_model)
+    λ = FT(0) # spectral wavelength (not used for now)
+
+    # The wind speed is computed from its components inside each broadcast
+    @. p.α_direct = α_direct_fn(
+        λ,
+        p.cos_zenith,
+        LinearAlgebra.norm(CC.Geometry.Covariant12Vector(p.u_int, p.v_int)),
+    )
+    @. p.α_diffuse = α_diffuse_fn(
+        λ,
+        p.cos_zenith,
+        LinearAlgebra.norm(CC.Geometry.Covariant12Vector(p.u_int, p.v_int)),
     )
 
     return nothing

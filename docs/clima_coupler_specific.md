@@ -133,7 +133,7 @@ julia --project=test test/runtests.jl
 | `mpi_tests/` | Shell scripts for MPI-parallel coupling checks (not in `runtests.jl`) |
 | `cess_climate_sensitivity.jl` | Cess climate sensitivity analysis (exists in `test/` but **not** in `runtests.jl`) |
 
-CI is managed by Buildkite. The GitHub Actions matrix (`.github/workflows/ci.yml`) runs Julia 1.10 and 1.13 on Ubuntu, Windows, and macOS (macOS only on push to `main`).
+CI is managed by Buildkite. The GitHub Actions matrix (`.github/workflows/ci.yml`) runs Julia 1.10 and 1.13 on Ubuntu, Windows, and macOS (macOS only on push to `main`). Formatting and lint checks run as `prek` hooks defined in `.pre-commit-config.yaml` (`.github/workflows/run-prek.yml` runs them on every file); run `prek run --all-files` locally before pushing, or `prek install` to run them on each commit.
 
 ## Repo-specific conventions
 

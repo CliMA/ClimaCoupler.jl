@@ -252,6 +252,8 @@ import Random
     eg = CMIPExt.build_exchange_grid(boundary_space, coastal_grid)
     CRExt = Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
     WJ = to_cpu(CRExt.se_node_weights(boundary_space))
+    # The part of a remapping `mirror_fold_partners!` reads
+    fold = (; mirror_fold! = CMIPExt.get_ConservativeRegriddingOCExt().mirror_fold_partners!)
     rng = Random.Xoshiro(42)
 
     poly_scratch = zeros(FT, eg.n_poly)
@@ -297,7 +299,7 @@ import Random
             end
         end
         shadow_cells = [c for c in ((Ny - 1) * Nx + 1):(Ny * Nx) if eg.oc_wet_area[c] == 0]
-        CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid)
+        CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid, fold)
         for c in shadow_cells
             j = Ny
             i = c - (Ny - 1) * Nx
@@ -415,7 +417,7 @@ import Random
         CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, polyv)
         CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, polyv)
         CMIPExt.scatter_polys_to_cells!(cell_scratch, eg, polyv)
-        CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid)
+        CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid, fold)
         @test @allocated(CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, nodal)) <
               alloc_budget
         @test @allocated(CMIPExt.gather_cells_to_polys!(poly_scratch, eg, cell_scratch)) <
@@ -427,7 +429,7 @@ import Random
         ) < alloc_budget
         @test @allocated(CMIPExt.scatter_polys_to_cells!(cell_scratch, eg, polyv)) <
               alloc_budget
-        @test @allocated(CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid)) <
+        @test @allocated(CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid, fold)) <
               alloc_budget
     end
 
@@ -470,9 +472,9 @@ import Random
             cell_d = CMIPExt.scatter_polys_to_cells!(to_d(cell_scratch), eg_d, to_d(polyv))
             @test Array(cell_d) ≈ cell_scratch rtol = rt
 
-            CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid)
+            CMIPExt.mirror_fold_partners!(cell_scratch, coastal_grid, fold)
             gpu_coastal = OC.on_architecture(arch_gpu, coastal_grid)
-            @test Array(CMIPExt.mirror_fold_partners!(cell_d, gpu_coastal)) ≈ cell_scratch rtol =
+            @test Array(CMIPExt.mirror_fold_partners!(cell_d, gpu_coastal, fold)) ≈ cell_scratch rtol =
                 rt
         end
     end
@@ -1032,6 +1034,7 @@ end
         use_exchange_grid = true,
         exchange_on_root = false,
         exchange_grid = eg,
+        mirror_fold! = CMIPExt.get_ConservativeRegriddingOCExt().mirror_fold_partners!,
         ocean_flux_state = CMIPExt.ExchangeFluxState{FT}(ocean_arch, eg_cpu.n_poly),
         scratch_field_oc3 = surface_field(),
         weight_cov_scratch = CC.Fields.zeros(boundary_space),
@@ -1135,6 +1138,7 @@ Base.eltype(::FakeIceModel) = FT
         use_exchange_grid = true,
         exchange_on_root = false,
         exchange_grid = eg,
+        mirror_fold! = CMIPExt.get_ConservativeRegriddingOCExt().mirror_fold_partners!,
         ice_flux_state = CMIPExt.IceExchangeState{FT}(ice_arch, eg_cpu.n_poly),
         scratch_field_oc1 = surface_field(),
         weight_cov_scratch = CC.Fields.zeros(boundary_space),

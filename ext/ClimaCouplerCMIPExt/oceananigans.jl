@@ -555,6 +555,8 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
         flux_scratch,
         flux_dss_buffer,
         uv_basis,
+        # Resolved once: `Base.get_extension` builds a `PkgId` and is type-unstable
+        mirror_fold! = get_ConservativeRegriddingOCExt().mirror_fold_partners!,
         use_exchange_grid,
         exchange_on_root = false,
     )
@@ -949,13 +951,13 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
     # Add the part of the salinity flux that comes from the moisture flux, we also need to
     # add the component due to precipitation (that was done with the radiative fluxes)
     Interfacer.remap!(sim.remapping.scratch_field_oc1, F_turb_moisture, sim.remapping) # moisture flux
-    moisture_fresh_water_flux =
-        OC.interior(sim.remapping.scratch_field_oc1, :, :, 1) ./ reference_density
+    remapped_moisture = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
 
     oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
     surface_salinity = OC.interior(sim.ocean.model.tracers.S, :, :, grid.Nz)
     OC.interior(oc_flux_S, :, :, 1) .-=
-        (1.0 .- ice_concentration) .* surface_salinity .* moisture_fresh_water_flux
+        (1.0 .- ice_concentration) .* surface_salinity .*
+        (remapped_moisture ./ reference_density)
     return nothing
 end
 
@@ -1089,8 +1091,8 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     τv_cells = vec(OC.interior(remapping.scratch_field_oc2, :, :, 1))
     scatter_polys_to_cells!(τu_cells, eg, fs.scratch1)
     scatter_polys_to_cells!(τv_cells, eg, fs.scratch2)
-    mirror_fold_partners!(τu_cells, grid)
-    mirror_fold_partners!(τv_cells, grid)
+    mirror_fold_partners!(τu_cells, grid, remapping)
+    mirror_fold_partners!(τv_cells, grid, remapping)
     oc_flux_u = surface_flux(sim.ocean.model.velocities.u)
     oc_flux_v = surface_flux(sim.ocean.model.velocities.v)
     set_from_extrinsic_vector!(
@@ -1105,7 +1107,7 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
         (1 - fs.sic) * (fs.F_lh + fs.F_sh) / (reference_density * heat_capacity)
     heat_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(heat_cells, eg, fs.scratch1)
-    mirror_fold_partners!(heat_cells, grid)
+    mirror_fold_partners!(heat_cells, grid, remapping)
     oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
     OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
 
@@ -1114,7 +1116,7 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     @. fs.scratch1 = (1 - fs.sic) * fs.F_moisture / reference_density
     moisture_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(moisture_cells, eg, fs.scratch1)
-    mirror_fold_partners!(moisture_cells, grid)
+    mirror_fold_partners!(moisture_cells, grid, remapping)
     oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
     surface_salinity = OC.interior(sim.ocean.model.tracers.S, :, :, grid.Nz)
     OC.interior(oc_flux_S, :, :, 1) .-=
@@ -1253,13 +1255,11 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     Interfacer.remap!(sim.remapping.scratch_field_oc3, csf.F_runoff, sim.remapping) # runoff
     remapped_runoff = OC.interior(sim.remapping.scratch_field_oc3, :, :, 1)
 
-    # Rain and runoff drain through ice while snow can accumulate there
-    freshwater_flux =
-        remapped_P_liq .+ (1.0 .- ice_concentration) .* remapped_P_snow .+ remapped_runoff
-
+    # Rain and runoff drain through ice while snow can accumulate there.
     # Note the negative sign here to account for the sign change from precipitation to salinity flux
     OC.interior(oc_flux_S, :, :, 1) .-=
-        OC.interior(sim.ocean.model.tracers.S, :, :, Nz) .* freshwater_flux ./
+        OC.interior(sim.ocean.model.tracers.S, :, :, Nz) .*
+        (remapped_P_liq .+ (1.0 .- ice_concentration) .* remapped_P_snow .+ remapped_runoff) ./
         reference_density
     return nothing
 end
@@ -1327,7 +1327,7 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
         ) / (ρ_ref * c_p)
     rad_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(rad_cells, eg, fs.scratch1)
-    mirror_fold_partners!(rad_cells, grid)
+    mirror_fold_partners!(rad_cells, grid, remapping)
     OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
 
     runoff = fs.scratch2
@@ -1339,7 +1339,7 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     @. fs.scratch1 = (fs.P_liq + (1 - fs.sic) * fs.P_snow + runoff) / ρ_ref
     precip_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(precip_cells, eg, fs.scratch1)
-    mirror_fold_partners!(precip_cells, grid)
+    mirror_fold_partners!(precip_cells, grid, remapping)
     oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
     OC.interior(oc_flux_S, :, :, 1) .-=
         OC.interior(sim.ocean.model.tracers.S, :, :, Nz) .*

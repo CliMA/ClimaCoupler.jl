@@ -262,6 +262,8 @@ import Random
         # Gather: rows sum to 1, so a constant nodal field is exact.
         CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, ones(FT, eg.n_nodes))
         @test all(v -> isapprox(v, 1, atol = 1e-12), poly_scratch)
+        CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, ones(FT, eg.n_nodes), eg.tweight)
+        @test all(v -> isapprox(v, 1, atol = 1e-12), poly_scratch)
 
         # Raw scatter of a constant reproduces the nodal wet coverage.
         CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, ones(FT, eg.n_poly))
@@ -280,7 +282,13 @@ import Random
 
         # Area-weighted cell mean of a constant is exact on wet cells, 0 on
         # dry/shadow cells; the fold mirror then fills shadow partners.
-        CMIPExt.scatter_polys_to_cells_normalized!(cell_scratch, eg, ones(FT, eg.n_poly))
+        CMIPExt.scatter_polys_to_cells!(
+            cell_scratch,
+            eg,
+            ones(FT, eg.n_poly),
+            eg.area,
+            eg.oc_wet_area,
+        )
         for c in 1:(eg.n_oc)
             if eg.oc_wet_area[c] > 0
                 @test cell_scratch[c] ≈ 1 rtol = 1e-12
@@ -326,6 +334,36 @@ import Random
 
         # And the control-volume areas agree with the geometric areas.
         @test sum(eg.b_area) ≈ sum(eg.area) rtol = 1e-3
+
+        # Transpose gather: weighted by any w, the polygons receive the
+        # atmosphere's share Σ_n WJ_n α_n g_n, with α the scatter of w.
+        g, w = rand(rng, FT, eg.n_nodes), rand(rng, FT, eg.n_poly)
+        CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, g, eg.tweight)
+        CMIPExt.scatter_polys_to_nodes!(nodal_scratch, eg, w)
+        atmosphere_share = sum(WJ .* nodal_scratch .* g)
+        @test sum(eg.b_area .* w .* poly_scratch) ≈ atmosphere_share rtol = 1e-12
+    end
+
+    @testset "bounded normalized scatter" begin
+        # A masked, normalized transfer must stay within the range of its
+        # inputs; a constant-field test cannot detect a violation. Values in
+        # [-1, 1], unweighted and with a random (sea-ice-like) weight.
+        F = 2 .* rand(rng, FT, eg.n_poly) .- 1
+        CMIPExt.scatter_polys_to_nodes_normalized!(nodal_scratch, eg, F)
+        @test all(v -> -1 - 1e-12 <= v <= 1 + 1e-12, nodal_scratch)
+        w = rand(rng, FT, eg.n_poly)
+        num, den = zeros(FT, eg.n_nodes), zeros(FT, eg.n_nodes)
+        CMIPExt.scatter_polys_to_nodes!(num, eg, w .* F)
+        CMIPExt.scatter_polys_to_nodes!(den, eg, w)
+        @test all(
+            n -> den[n] == 0 || -1 - 1e-12 <= num[n] / den[n] <= 1 + 1e-12,
+            1:(eg.n_nodes),
+        )
+
+        # The transpose gather is a convex combination of nodal values.
+        g = 2 .* rand(rng, FT, eg.n_nodes) .- 1
+        CMIPExt.gather_nodes_to_polys!(poly_scratch, eg, g, eg.tweight)
+        @test all(v -> -1 - 1e-12 <= v <= 1 + 1e-12, poly_scratch)
     end
 
     @testset "bounded normalized scatter" begin
@@ -462,7 +500,7 @@ end
 import SurfaceFluxes as SF
 import Thermodynamics.Parameters as TDP
 import ClimaParams as CP
-import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
+import ClimaCoupler: FieldExchanger, FluxCalculator, Interfacer, Utilities
 
 @testset "Per-polygon ocean fluxes" begin
     eg = CMIPExt.build_exchange_grid(boundary_space, coastal_grid)
@@ -777,6 +815,7 @@ end
         flux_scratch,
         flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh),
         weight_cov_scratch = CC.Fields.zeros(boundary_space),
+        downward_flux_scratch = CC.Fields.zeros(boundary_space),
         temp_uv_vec = CC.Fields.Field(CC.Geometry.UVVector{FT}, boundary_space),
         uv_basis,
         exchange_grid = eg_d,
@@ -788,6 +827,16 @@ end
         CMIPExt.scatter_poly_fluxes_to_boundary!(remapping, eg_d, fs_d, weight_d)
         α = to_cpu(CRExt.se_field_to_vec(remapping.weight_cov_scratch))
         @test all(a -> 0 <= a <= 1 + 1e-8, α)
+
+        # A downward flux whose element copies of a shared node disagree, as the
+        # atmosphere's radiation can, still reaches the polygons as exactly the
+        # atmosphere's share Σ_n WJ_n α_n g_n.
+        g = rand(rng, FT, eg.n_nodes)
+        g_field = CC.Fields.zeros(boundary_space)
+        CRExt.vec_to_se_field!(g_field, on_exchange_device(g))
+        poly_d = on_exchange_device(zeros(FT, eg.n_poly))
+        CMIPExt.gather_downward_flux!(poly_d, remapping, g_field)
+        @test sum(eg.b_area .* weight .* to_cpu(poly_d)) ≈ sum(WJ .* α .* g) rtol = 1e-12
 
         for (name, F_poly) in (
             (:F_sh, fs.F_sh),
@@ -802,6 +851,16 @@ end
             @test all(v -> v == 0 || 50 - 1e-8 <= v <= 150 + 1e-8, F)
             @test all(n -> α[n] == 0 || F[n] != 0, eachindex(F))
         end
+
+        # The emission temperature: area fraction × T⁴ integrates to the
+        # polygon integral of T⁴, and T stays within the polygon range.
+        T⁴ = (250 .+ 50 .* rand(rng, FT, eg.n_poly)) .^ 4
+        emitted = sum(eg.b_area .* weight .* T⁴)
+        T_field = CC.Fields.zeros(boundary_space)
+        CMIPExt.emission_temperature!(T_field, remapping, on_exchange_device(T⁴), weight_d)
+        T = to_cpu(CRExt.se_field_to_vec(T_field))
+        @test sum(WJ .* α .* T .^ 4) ≈ emitted rtol = 1e-10
+        @test all(n -> α[n] == 0 || 250 - 1e-8 <= T[n] <= 300 + 1e-8, eachindex(T))
     end
 
     # The open-ocean fraction the coupler builds, wet − ice, is the coverage of
@@ -945,9 +1004,13 @@ end
     )
     remapping = (;
         use_exchange_grid = true,
+        exchange_on_root = false,
         exchange_grid = eg,
         ocean_flux_state = CMIPExt.ExchangeFluxState{FT}(ocean_arch, eg_cpu.n_poly),
         scratch_field_oc3 = surface_field(),
+        weight_cov_scratch = CC.Fields.zeros(boundary_space),
+        downward_flux_scratch = CC.Fields.zeros(boundary_space),
+        flux_dss_buffer = Utilities.init_dss_buffer(CC.Fields.zeros(boundary_space)),
     )
     sim = CMIPExt.OceananigansSimulation(
         (; model),
@@ -955,6 +1018,7 @@ end
         ocean_properties,
         remapping,
         surface_field(), # ice concentration: ice-free
+        nothing,
         nothing,
     )
 
@@ -998,6 +1062,22 @@ end
         end
     end
     @test n_wet > 0
+
+    # The emission temperature: the open-ocean area fraction times T⁴ integrates to
+    # the polygon integral of (1 − SIC) T⁴ of the top-layer temperature in kelvin.
+    OC.set!(model.tracers.T, (λ, φ, z) -> 10 + 10 * cosd(φ))
+    OC.set!(sim.ice_concentration, (λ, φ) -> φ < 0 ? FT(0.3) : FT(0))
+    T_field = CC.Fields.zeros(boundary_space)
+    Interfacer.get_field!(T_field, sim, Val(:surface_temperature))
+    CRExt = Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
+    WJ = to_cpu(CRExt.se_node_weights(boundary_space))
+    coverage = to_cpu(CRExt.se_field_to_vec(remapping.weight_cov_scratch))
+    T = to_cpu(CRExt.se_field_to_vec(T_field))
+    T_cells = vec(OC.interior(OC.on_architecture(OC.CPU(), model.tracers.T), :, :, Nz))
+    k_cell = eg_cpu.oc_of_poly
+    sic = cell_values(sim.ice_concentration)[k_cell]
+    emitted = sum(eg_cpu.b_area .* (1 .- sic) .* (T_cells[k_cell] .+ C_to_K) .^ 4)
+    @test sum(WJ .* coverage .* T .^ 4) ≈ emitted rtol = 1e-10
 end
 
 # Stand-in for a ClimaSeaIce model in the `update_sim!` exchange-grid path
@@ -1021,14 +1101,19 @@ Base.eltype(::FakeIceModel) = FT
     model = FakeIceModel(grid, ice_concentration, (; top), snowfall)
     remapping = (;
         use_exchange_grid = true,
+        exchange_on_root = false,
         exchange_grid = eg,
         ice_flux_state = CMIPExt.IceExchangeState{FT}(ice_arch, eg_cpu.n_poly),
         scratch_field_oc1 = surface_field(),
+        weight_cov_scratch = CC.Fields.zeros(boundary_space),
+        downward_flux_scratch = CC.Fields.zeros(boundary_space),
+        flux_dss_buffer = Utilities.init_dss_buffer(CC.Fields.zeros(boundary_space)),
     )
     sim = CMIPExt.ClimaSeaIceSimulation(
         (; model),
         nothing,
         remapping,
+        nothing,
         nothing,
         nothing,
         nothing,
@@ -1060,4 +1145,17 @@ Base.eltype(::FakeIceModel) = FT
         end
     end
     @test n_icy > 0
+
+    # The emission temperature: the ice area fraction times T⁴ integrates to the
+    # polygon integral of SIC T⁴ of the polygons' last diagnosed skin temperatures.
+    T_sfc_new = 240 .+ 30 .* rand(Random.Xoshiro(3), FT, eg_cpu.n_poly)
+    copyto!(remapping.ice_flux_state.T_sfc_new, T_sfc_new)
+    T_field = CC.Fields.zeros(boundary_space)
+    Interfacer.get_field!(T_field, sim, Val(:surface_temperature))
+    CRExt = Base.get_extension(CR, :ConservativeRegriddingClimaCoreExt)
+    WJ = to_cpu(CRExt.se_node_weights(boundary_space))
+    coverage = to_cpu(CRExt.se_field_to_vec(remapping.weight_cov_scratch))
+    T = to_cpu(CRExt.se_field_to_vec(T_field))
+    emitted = sum(eg_cpu.b_area .* ℵ[eg_cpu.oc_of_poly] .* T_sfc_new .^ 4)
+    @test sum(WJ .* coverage .* T .^ 4) ≈ emitted rtol = 1e-10
 end

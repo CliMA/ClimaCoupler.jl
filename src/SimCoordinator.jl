@@ -198,16 +198,20 @@ end
 """
     save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin])
 
-Save the computed `sypd`, `walltime_per_coupling_step`, and memory usage to text files
-in the `artifacts` directory. `t_timed_start` is the simulated time (in seconds) at which
-the timed portion of the run began (see the `precompile` flag in [run!](@ref)).
+Save the computed `sypd`, `walltime_per_coupling_step`, and the maximum resident memory of
+each rank (one line per rank, in GiB) to text files in the `artifacts` directory.
+`t_timed_start` is the simulated time (in seconds) at which the timed portion of the run
+began (see the `precompile` flag in [run!](@ref)).
 """
 function save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin])
-    if ClimaComms.iamroot(ClimaComms.context(cs))
+    comms_ctx = ClimaComms.context(cs)
+    max_rss_gib = ClimaComms.gather(comms_ctx, [Sys.maxrss() / 2^30])
+    if ClimaComms.iamroot(comms_ctx)
         sypd = TimeManager.simulated_years_per_day(t_timed_start, cs.tspan[end], walltime)
         walltime_per_step = walltime / ((cs.tspan[end] - t_timed_start) / cs.Δt_cpl)
         @info "SYPD: $sypd"
         @info "Walltime per coupling step: $(walltime_per_step)"
+        @info "Maximum resident memory per rank: $(round.(max_rss_gib, digits = 2)) GiB"
 
         open(joinpath(cs.dir_paths.artifacts_dir, "sypd.txt"), "w") do sypd_filename
             println(sypd_filename, "$sypd")
@@ -218,6 +222,10 @@ function save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin
             "w",
         ) do walltime_per_step_filename
             println(walltime_per_step_filename, "$(walltime_per_step)")
+        end
+
+        open(joinpath(cs.dir_paths.artifacts_dir, "max_rss_gib.txt"), "w") do file
+            foreach(rss -> println(file, rss), max_rss_gib)
         end
     end
     return nothing
@@ -346,6 +354,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         ocean_float_type,
         ocean_vertical_levels,
         use_intersection_grid,
+        exchange_on_root,
         sst_adjustment,
         ocean_progress_interval,
         ocean_diagnostic_interval,
@@ -498,6 +507,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         FT_ocean = ocean_float_type,
         Nz = ocean_vertical_levels,
         use_intersection_grid,
+        exchange_on_root,
         sst_path,
         sst_adjustment,
         saveat,
@@ -625,6 +635,7 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     # Schedules are seeded with t_start so that a restarted simulation stays on
     # the same calendar boundaries as the original run (see calendar_dt_schedule).
     schedule_checkpoint =
+        checkpoint_dt == "never" ? TimeManager.NeverSchedule() :
         TimeManager.calendar_dt_schedule(checkpoint_dt, start_date, t_start)
     checkpoint_cb =
         TimeManager.Callback(schedule_checkpoint, sim -> Checkpointer.checkpoint_sims(sim))

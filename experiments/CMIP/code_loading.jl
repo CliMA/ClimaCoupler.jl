@@ -31,3 +31,17 @@ import ClimaAtmos
 
 import ClimaComms
 ClimaComms.@import_required_backends
+
+#=
+## MPI Thread Support
+Oceananigans and `step_concurrently` call MPI from several threads, which needs
+`MPI_THREAD_MULTIPLE`; `ClimaComms.init` would use `:serialized`, so MPI and the
+root-only logger are initialized here first.
+=#
+import MPI
+let comms_ctx = ClimaComms.context()
+    if comms_ctx isa ClimaComms.MPICommsContext && !MPI.Initialized()
+        MPI.Init(threadlevel = :multiple)
+        Base.CoreLogging.global_logger(ClimaComms.OnlyRootLogger(comms_ctx))
+    end
+end

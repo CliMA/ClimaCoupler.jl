@@ -947,6 +947,7 @@ end
             S = surface_field(),
             η = surface_field(),
             freshwater_heat_content = surface_field(),
+            shortwave = surface_field(),
         ),
         nothing,
         ocean_properties,
@@ -972,15 +973,15 @@ end
     α_diffuse = FT(0.06) # `Val(:surface_diffuse_albedo)`
     ϵ = FT(0.97)  # `Val(:emissivity)`
     SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
+    expected_shortwave = -SW_absorbed / (reference_density * heat_capacity)
     expected_T =
-        (
-            -SW_absorbed - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4) -
-            latent_heat_of_fusion * P_snow
-        ) / (reference_density * heat_capacity)
+        (-ϵ * (LW_d - σ * (T_sfc + C_to_K)^4) - latent_heat_of_fusion * P_snow) /
+        (reference_density * heat_capacity)
     expected_η = -(P_liq + P_snow + F_runoff) / reference_density
 
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
     flux_T = cell_values(sim.surface_forcing.T)
+    shortwave = cell_values(sim.surface_forcing.shortwave)
     flux_η = cell_values(sim.surface_forcing.η)
     heat_content = cell_values(sim.surface_forcing.freshwater_heat_content)
     r = cell_area_ratio(eg_cpu, grid)
@@ -991,11 +992,13 @@ end
         if eg_cpu.oc_wet_area[c] > 0
             n_wet += 1
             @test flux_T[c] ≈ expected_T * r[c] rtol = 1e-12
+            @test shortwave[c] ≈ expected_shortwave * r[c] rtol = 1e-12
             @test flux_η[c] ≈ expected_η * r[c] rtol = 1e-12
             @test heat_content[c] ≈ T_sfc * expected_η * r[c] rtol = 1e-12
         else
             # Dry cells receive nothing: the property this path exists for.
             @test flux_T[c] == 0
+            @test shortwave[c] == 0
             @test flux_η[c] == 0
         end
     end

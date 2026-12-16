@@ -1,5 +1,10 @@
 import Oceananigans.Models.HydrostaticFreeSurfaceModels.SplitExplicitFreeSurfaces:
     maybe_extend_halos
+import Oceananigans.Forcings:
+    surface_radiative_flux,
+    transmitted_fraction,
+    transmitted_fraction_derivative,
+    transmitted_thickness
 import Oceananigans.Operators: active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 import Oceananigans.OrthogonalSphericalShellGrids: north_fold_boundary_condition
 
@@ -35,6 +40,64 @@ const YDirectionBPF = BarotropicPotentialForcing{<:YDirection}
     -∂xᶠᶜᶜ(i, j, k, grid, bpf.potential)
 @inline (bpf::YDirectionBPF)(i, j, k, grid, clock, fields) =
     -∂yᶜᶠᶜ(i, j, k, grid, bpf.potential)
+
+#####
+##### Penetrating shortwave
+#####
+
+"""
+    TwoColorRadiation(grid)
+
+Shortwave radiation absorbed below the ocean surface in two bands that decay with depth by
+Beer's law, ``I(z) = I₀ [ϵ₁ exp(κ₁ z) + (1 - ϵ₁) exp(κ₂ z)]``, with `surface_flux` the
+temperature flux ``-I₀ / (ρ₀ cₚ)`` [°C m s⁻¹] of the shortwave entering the ocean, positive
+upward. The first band is red, with ``ϵ₁ = 0.58`` and ``κ₁ = 1 / 0.35`` m⁻¹ (Manizza et al.,
+2005); the second is blue-green, with ``κ₂ = 1 / 23`` m⁻¹, Jerlov water type I (Paulson and
+Simpson, 1977).
+"""
+struct TwoColorRadiation{FT, J} <: OC.Forcings.AbstractRadiativeForcing
+    first_color_fraction::FT
+    first_absorption_coefficient::FT
+    second_absorption_coefficient::FT
+    surface_flux::J
+end
+
+function TwoColorRadiation(grid)
+    FT = eltype(grid)
+    surface_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
+    return TwoColorRadiation(FT(0.58), FT(1 / 0.35), FT(1 / 23), surface_flux)
+end
+
+Adapt.adapt_structure(to, R::TwoColorRadiation) = TwoColorRadiation(
+    R.first_color_fraction,
+    R.first_absorption_coefficient,
+    R.second_absorption_coefficient,
+    Adapt.adapt(to, R.surface_flux),
+)
+
+@inline surface_radiative_flux(i, j, grid, R::TwoColorRadiation) =
+    @inbounds R.surface_flux[i, j, 1]
+
+@inline function transmitted_fraction(i, j, grid, R::TwoColorRadiation, d)
+    ϵ₁ = R.first_color_fraction
+    κ₁ = R.first_absorption_coefficient
+    κ₂ = R.second_absorption_coefficient
+    return ϵ₁ * exp(-κ₁ * d) + (1 - ϵ₁) * exp(-κ₂ * d)
+end
+
+@inline function transmitted_fraction_derivative(i, j, grid, R::TwoColorRadiation, d)
+    ϵ₁ = R.first_color_fraction
+    κ₁ = R.first_absorption_coefficient
+    κ₂ = R.second_absorption_coefficient
+    return -ϵ₁ * κ₁ * exp(-κ₁ * d) - (1 - ϵ₁) * κ₂ * exp(-κ₂ * d)
+end
+
+@inline function transmitted_thickness(i, j, grid, R::TwoColorRadiation, h)
+    ϵ₁ = R.first_color_fraction
+    κ₁ = R.first_absorption_coefficient
+    κ₂ = R.second_absorption_coefficient
+    return -ϵ₁ * expm1(-κ₁ * h) / κ₁ - (1 - ϵ₁) * expm1(-κ₂ * h) / κ₂
+end
 
 #####
 ##### Boundary conditions
@@ -93,7 +156,8 @@ end
 
 Construct a hydrostatic ocean `Simulation` on the z-star `grid`, with a TEOS-10 equation of
 state, spherical Coriolis, a semi-implicit quadratic bottom drag with coefficient
-`bottom_drag_coefficient`, and surface forcing fields for the coupler to write.
+`bottom_drag_coefficient`, shortwave absorbed below the surface (`TwoColorRadiation`), and
+surface forcing fields for the coupler to write.
 
 - `reference_density`: reference seawater density [kg m⁻³] of the equation of state.
 - `free_surface`: a `SplitExplicitFreeSurface`.
@@ -143,6 +207,7 @@ function ocean_simulation(
         u = BarotropicPotentialForcing(XDirection(), barotropic_potential),
         v = BarotropicPotentialForcing(YDirection(), barotropic_potential),
         η = Jʷ,
+        T = TwoColorRadiation(grid),
     )
 
     boundary_conditions = (;
@@ -218,6 +283,8 @@ The fields the coupler writes to force `ocean` at its surface:
 - `T`, `S`: the temperature [°C m s⁻¹] and salinity [g kg⁻¹ m s⁻¹] fluxes, positive upward;
 - `η`: the freshwater volume flux [m s⁻¹], positive into the ocean;
 - `freshwater_heat_content`: the temperature carried by that freshwater [°C m s⁻¹];
+- `shortwave`: the temperature flux of the shortwave absorbed below the surface [°C m s⁻¹],
+  positive upward;
 - `barotropic_potential`: the atmospheric surface pressure divided by the reference
   density [m² s⁻²].
 """
@@ -236,6 +303,7 @@ function ocean_surface_forcing(ocean)
         S = S_top.J,
         η = S_top.Jʷ,
         freshwater_heat_content = T_top.Jᴴ,
+        shortwave = forcing.T.surface_flux,
         barotropic_potential = forcing.u.potential,
     )
 end

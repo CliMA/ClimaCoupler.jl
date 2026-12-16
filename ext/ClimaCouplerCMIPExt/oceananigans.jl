@@ -728,8 +728,6 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
     remapped_F_lh = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
     remapped_F_sh = OC.interior(sim.remapping.scratch_field_oc2, :, :, 1)
 
-    # TODO: Note, SW radiation penetrates the surface. Right now, we just put
-    # everything on the surface, but later we will need to account for this.
     oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+=
         (1.0 .- ice_concentration) .* (remapped_F_lh .+ remapped_F_sh) ./
@@ -917,9 +915,9 @@ end
 Update the ocean simulation with the provided fields, which have been filled in
 by the coupler.
 
-Set the part of the surface temperature flux due to radiation and to the snow that melts in
-the ocean, and the freshwater flux of precipitation and land runoff. The rest will be updated
-in `update_turbulent_fluxes!`.
+Set the shortwave absorbed below the surface, the part of the surface temperature flux due to
+longwave radiation and to the snow that melts in the ocean, and the freshwater flux of
+precipitation and land runoff. The rest will be updated in `update_turbulent_fluxes!`.
 
 This function sets the surface fluxes directly, overwriting any previous values.
 Additional contributions will be made in `update_turbulent_fluxes!` and `ocean_seaice_fluxes!`.
@@ -971,15 +969,13 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     (; σ, C_to_K) = sim.ocean_properties
     ϵ = Interfacer.get_field(sim, Val(:emissivity)) # scalar
 
-    # Compute radiative contribution.
+    OC.interior(sim.surface_forcing.shortwave, :, :, 1) .=
+        .-(1 .- ice_concentration) .* remapped_SW_absorbed ./ (reference_density * heat_capacity)
     rad_T_flux = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
     rad_T_flux .=
-        (1.0 .- ice_concentration) .* (
-            .-remapped_SW_absorbed .-
-            ϵ * (
-                remapped_LW_d .-
-                σ .* (C_to_K .+ OC.interior(sim.ocean.model.tracers.T, :, :, Nz)) .^ 4
-            )
+        .-(1 .- ice_concentration) .* ϵ .* (
+            remapped_LW_d .-
+            σ .* (C_to_K .+ OC.interior(sim.ocean.model.tracers.T, :, :, Nz)) .^ 4
         ) ./ (reference_density * heat_capacity)
     OC.interior(oc_flux_T, :, :, 1) .+= rad_T_flux
 
@@ -1016,7 +1012,7 @@ Exchange-grid form of the radiative and freshwater part of
 [`FieldExchanger.update_sim!`](@ref): gather the downwelling radiation,
 precipitation, and runoff onto the polygons, weight radiation and snow by the
 open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto the
-temperature flux and the freshwater flux.
+absorbed shortwave, the temperature flux, and the freshwater flux.
 Only wet polygons exist, so dry cells receive exactly nothing. Assumes the
 temperature flux has just been zeroed.
 """
@@ -1051,16 +1047,20 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     gather_nodes_to_polys!(fs.P_liq, eg, se_nodal_vec(csf.P_liq))
     gather_nodes_to_polys!(fs.P_snow, eg, se_nodal_vec(csf.P_snow))
 
-    # TODO: Note, SW radiation penetrates the surface. Right now, we just put
-    # everything on the surface, but later we will need to account for this.
     # The direct beam is reflected with the direct albedo and the diffuse part with the
-    # diffuse albedo. The ocean also melts the snow that falls on open water.
+    # diffuse albedo, and the rest is absorbed below the surface.
+    @. fs.scratch1 =
+        -(1 - fs.sic) *
+        ((1 - α_direct) * (fs.SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse) /
+        (ρ_ref * c_p)
+    shortwave_cells = vec(OC.interior(sim.surface_forcing.shortwave, :, :, 1))
+    scatter_polys_to_cells!(shortwave_cells, eg, fs.scratch1)
+    mirror_fold_partners!(shortwave_cells, grid)
+
+    # The ocean also melts the snow that falls on open water
     ℒᶠ = FT(sim.ocean_properties.latent_heat_of_fusion)
     @. fs.scratch1 =
-        (1 - fs.sic) * (
-            -(1 - α_direct) * (fs.SW_d - SW_d_diffuse) - (1 - α_diffuse) * SW_d_diffuse -
-            ϵ * (fs.LW_d - σ * fs.T_sfc^4) - ℒᶠ * fs.P_snow
-        ) / (ρ_ref * c_p)
+        -(1 - fs.sic) * (ϵ * (fs.LW_d - σ * fs.T_sfc^4) + ℒᶠ * fs.P_snow) / (ρ_ref * c_p)
     rad_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(rad_cells, eg, fs.scratch1)
     mirror_fold_partners!(rad_cells, grid)

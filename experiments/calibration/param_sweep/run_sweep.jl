@@ -212,9 +212,8 @@ function design(experiment_path)
     run_settings = (;
         config_file,
         output_dir,
-        sample_date_ranges = [(sample_date, sample_date)],
+        sample_date_ranges = [(sample_date, sample_date + Dates.Month(1))],
         spinup = Dates.Day(_get(:spinup_days, 7)),
-        extend = Dates.Month(1),
     )
     return (;
         interface = CouplerModelInterface(run_settings),

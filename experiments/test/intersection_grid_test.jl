@@ -923,16 +923,16 @@ end
     # Only the tracers, the grid and `eltype` are read, so a full
     # `HydrostaticFreeSurfaceModel` is unnecessary.
     surface_field() = OC.Field{OC.Center, OC.Center, Nothing}(grid)
-    model = FakeOceanModel(grid, (; T = OC.CenterField(grid), S = OC.CenterField(grid)))
-    T_sfc, S_sfc = FT(12), FT(35) # [°C], [psu]
+    model = FakeOceanModel(grid, (; T = OC.CenterField(grid)))
+    T_sfc = FT(12) # [°C]
     OC.set!(model.tracers.T, T_sfc)
-    OC.set!(model.tracers.S, S_sfc)
 
     ocean_properties = (;
         reference_density = FT(1020),
         heat_capacity = FT(3995),
         σ = FT(5.67e-8),
         C_to_K = FT(273.15),
+        latent_heat_of_fusion = FT(3.336e5),
     )
     remapping = (;
         use_exchange_grid = true,
@@ -942,7 +942,12 @@ end
     )
     sim = CMIPExt.OceananigansSimulation(
         (; model),
-        (; T = surface_field(), S = surface_field()),
+        (;
+            T = surface_field(),
+            S = surface_field(),
+            η = surface_field(),
+            freshwater_heat_content = surface_field(),
+        ),
         nothing,
         ocean_properties,
         remapping,
@@ -961,19 +966,23 @@ end
     csf = NamedTuple{names}(map(name -> uniform(forcing[name]), names))
     FieldExchanger.update_sim!(sim, csf)
 
-    (; reference_density, heat_capacity, σ, C_to_K) = ocean_properties
+    (; reference_density, heat_capacity, σ, C_to_K, latent_heat_of_fusion) =
+        ocean_properties
     α_direct = FT(0.06) # `Val(:surface_direct_albedo)`
     α_diffuse = FT(0.06) # `Val(:surface_diffuse_albedo)`
     ϵ = FT(0.97)  # `Val(:emissivity)`
     SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
     expected_T =
-        (-SW_absorbed - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4)) /
-        (reference_density * heat_capacity)
-    expected_S = -S_sfc * (P_liq + P_snow + F_runoff) / reference_density
+        (
+            -SW_absorbed - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4) -
+            latent_heat_of_fusion * P_snow
+        ) / (reference_density * heat_capacity)
+    expected_η = -(P_liq + P_snow + F_runoff) / reference_density
 
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
     flux_T = cell_values(sim.surface_forcing.T)
-    flux_S = cell_values(sim.surface_forcing.S)
+    flux_η = cell_values(sim.surface_forcing.η)
+    heat_content = cell_values(sim.surface_forcing.freshwater_heat_content)
     r = cell_area_ratio(eg_cpu, grid)
     n_wet = 0
     # Skip the fold row, whose shadow cells are filled by mirroring rather than
@@ -982,11 +991,12 @@ end
         if eg_cpu.oc_wet_area[c] > 0
             n_wet += 1
             @test flux_T[c] ≈ expected_T * r[c] rtol = 1e-12
-            @test flux_S[c] ≈ expected_S * r[c] rtol = 1e-12
+            @test flux_η[c] ≈ expected_η * r[c] rtol = 1e-12
+            @test heat_content[c] ≈ T_sfc * expected_η * r[c] rtol = 1e-12
         else
             # Dry cells receive nothing: the property this path exists for.
             @test flux_T[c] == 0
-            @test flux_S[c] == 0
+            @test flux_η[c] == 0
         end
     end
     @test n_wet > 0

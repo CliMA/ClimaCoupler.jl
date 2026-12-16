@@ -130,6 +130,7 @@ function ClimaSeaIceSimulation(
     io_frazil_heat_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     io_salt_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     io_freshwater_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
+    io_freshwater_heat_content = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     x_momentum = OC.Field{OC.Face, OC.Center, Nothing}(grid)
     y_momentum = OC.Field{OC.Center, OC.Face, Nothing}(grid)
 
@@ -138,6 +139,7 @@ function ClimaSeaIceSimulation(
         frazil_heat = io_frazil_heat_flux,
         salt = io_salt_flux,
         freshwater = io_freshwater_flux,
+        freshwater_heat_content = io_freshwater_heat_content,
         x_momentum = x_momentum,
         y_momentum = y_momentum,
     )
@@ -1001,13 +1003,14 @@ function FluxCalculator.ocean_seaice_fluxes!(
     heat_flux .= OC.interior(Qi, :, :, 1) .* ρₒ⁻¹ ./ cₒ
     OC.interior(oc_flux_T, :, :, 1) .+= heat_flux
 
-    oc_flux_S = ocean_sim.surface_forcing.S
-    surface_salinity = OC.interior(ocean_sim.ocean.model.tracers.S, :, :, grid.Nz)
-    Jˢ = OC.interior(ice_sim.ocean_ice_interface.fluxes.salt, :, :, 1)
-    Jʷ = OC.interior(ice_sim.ocean_ice_interface.fluxes.freshwater, :, :, 1)
-    salt_flux = OC.interior(ocean_sim.remapping.scratch_field_oc2, :, :, 1)
-    salt_flux .= Jˢ .+ surface_salinity .* Jʷ
-    OC.interior(oc_flux_S, :, :, 1) .+= salt_flux
+    # The salt held in the ice, and the meltwater with its heat content
+    io_fluxes = ice_sim.ocean_ice_interface.fluxes
+    OC.interior(ocean_sim.surface_forcing.S, :, :, 1) .+=
+        OC.interior(io_fluxes.salt, :, :, 1)
+    OC.interior(ocean_sim.surface_forcing.η, :, :, 1) .+=
+        OC.interior(io_fluxes.freshwater, :, :, 1)
+    OC.interior(ocean_sim.surface_forcing.freshwater_heat_content, :, :, 1) .+=
+        OC.interior(io_fluxes.freshwater_heat_content, :, :, 1)
 
     return nothing
 end

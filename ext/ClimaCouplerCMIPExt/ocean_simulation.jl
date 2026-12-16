@@ -7,6 +7,8 @@ import Oceananigans.Forcings:
     transmitted_thickness
 import Oceananigans.Operators: active_weighted_ℑxyᶠᶜᶜ, active_weighted_ℑxyᶜᶠᶜ, ∂xᶠᶜᶜ, ∂yᶜᶠᶜ
 import Oceananigans.OrthogonalSphericalShellGrids: north_fold_boundary_condition
+import Oceananigans.Grids: peripheral_node
+import Oceananigans.Operators: Δz
 
 const TEOS10EquationOfState =
     OC.BuoyancyFormulations.SeawaterPolynomials.TEOS10.TEOS10EquationOfState
@@ -143,12 +145,68 @@ function ocean_surface_salinity(ocean::OC.Simulation{<:OC.HydrostaticFreeSurface
     return view(parent(ocean.model.tracers.S), :, :, kᴺ:kᴺ)
 end
 
-ocean_surface_velocities(::Nothing) = (OC.Fields.ZeroField(), OC.Fields.ZeroField())
+# Thickness-weighted mean over the top `H` of the wet column, or the top cell where the column
+# holds no water
+@inline function surface_layer_average(i, j, k, grid, ℓx, ℓy, c, H)
+    kᴺ = size(grid, 3)
+    ∫c = zero(grid)
+    ∫z = zero(grid)
+    z = zero(grid)
+    for k′ in kᴺ:-1:1
+        Δzₖ =
+            Δz(i, j, k′, grid, ℓx, ℓy, OC.Center()) *
+            !peripheral_node(i, j, k′, grid, ℓx, ℓy, OC.Center())
+        δ = min(Δzₖ, max(zero(grid), H - z))
+        ∫c += δ * @inbounds c[i, j, k′]
+        ∫z += δ
+        z += Δzₖ
+    end
+    return ifelse(∫z > 0, ∫c / ∫z, @inbounds c[i, j, kᴺ])
+end
 
-function ocean_surface_velocities(ocean::OC.Simulation{<:OC.HydrostaticFreeSurfaceModel})
-    kᴺ = size(ocean.model.grid, 3)
-    return view(ocean.model.velocities.u, :, :, kᴺ),
-    view(ocean.model.velocities.v, :, :, kᴺ)
+@inline surface_layer_uᶠᶜᵃ(i, j, k, grid, u, H) =
+    surface_layer_average(i, j, k, grid, OC.Face(), OC.Center(), u, H)
+@inline surface_layer_vᶜᶠᵃ(i, j, k, grid, v, H) =
+    surface_layer_average(i, j, k, grid, OC.Center(), OC.Face(), v, H)
+
+"""
+    surface_layer_velocities(ocean, H)
+
+The ocean velocities [m s⁻¹] averaged over the top `H` [m], as computed `Field`s.
+"""
+surface_layer_velocities(::Nothing, H) = (OC.Fields.ZeroField(), OC.Fields.ZeroField())
+
+function surface_layer_velocities(ocean::OC.Simulation{<:OC.HydrostaticFreeSurfaceModel}, H)
+    grid = ocean.model.grid
+    (; u, v) = ocean.model.velocities
+    H = convert(eltype(grid), H)
+    uᴴ = OC.Field(
+        OC.KernelFunctionOperation{OC.Face, OC.Center, Nothing}(
+            surface_layer_uᶠᶜᵃ,
+            grid,
+            u,
+            H,
+        );
+        boundary_conditions = vector_component_boundary_conditions(
+            grid,
+            (OC.Face(), OC.Center(), nothing),
+        ),
+    )
+    vᴴ = OC.Field(
+        OC.KernelFunctionOperation{OC.Center, OC.Face, Nothing}(
+            surface_layer_vᶜᶠᵃ,
+            grid,
+            v,
+            H,
+        );
+        boundary_conditions = vector_component_boundary_conditions(
+            grid,
+            (OC.Center(), OC.Face(), nothing),
+        ),
+    )
+    OC.compute!(uᴴ)
+    OC.compute!(vᴴ)
+    return uᴴ, vᴴ
 end
 
 """

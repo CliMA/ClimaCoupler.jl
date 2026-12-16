@@ -9,11 +9,6 @@ import Oceananigans.Units: minutes
 ocean_reference_density(ocean::OC.Simulation, FT) =
     convert(FT, ocean.model.buoyancy.formulation.equation_of_state.reference_density)
 
-@inline u_immersed_side_drag(i, j, k, grid, clock, Φ, μ) =
-    @inbounds -μ * Φ.u[i, j, k] * spᶠᶜᶜ(i, j, k, grid, Φ)
-@inline v_immersed_side_drag(i, j, k, grid, clock, Φ, μ) =
-    @inbounds -μ * Φ.v[i, j, k] * spᶜᶠᶜ(i, j, k, grid, Φ)
-
 function default_snow_thermodynamics(grid)
     FT = eltype(grid)
     snow_conductivity = FT(0.31)
@@ -56,7 +51,6 @@ end
                        ice_consolidation_thickness = 0.05, # m
                        sea_ice_density = 900, # kg m⁻³
                        snow_density = 330, # kg m⁻³
-                       side_drag_coefficient = 3e-3,
                        dynamics = sea_ice_dynamics(grid, ocean),
                        bottom_heat_boundary_condition = nothing,
                        top_heat_boundary_condition = nothing,
@@ -96,7 +90,6 @@ Keyword Arguments
 - `ice_consolidation_thickness`: thickness threshold for sea ice consolidation (m)
 - `sea_ice_density`: density of the sea ice (kg m⁻³)
 - `snow_density`: density of the snow (kg m⁻³)
-- `side_drag_coefficient`: lateral (immersed-boundary) drag coefficient for the sea ice velocities
 - `dynamics`: sea ice dynamics model to use (default is `sea_ice_dynamics(grid, ocean)`)
 - `bottom_heat_boundary_condition`: heat boundary condition at the ice-ocean interface (default
                                     is `IceWaterThermalEquilibrium` with ocean surface salinity)
@@ -124,7 +117,6 @@ function sea_ice_simulation(
     ice_consolidation_thickness = 0.05, # m
     sea_ice_density = 900, # kg m⁻³
     snow_density = 330, # kg m⁻³
-    side_drag_coefficient = 3e-3,
     dynamics = sea_ice_dynamics(grid, ocean),
     bottom_heat_boundary_condition = nothing,
     top_heat_boundary_condition = nothing,
@@ -169,29 +161,13 @@ function sea_ice_simulation(
     top_heat_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     snowfall = OC.Field{OC.Center, OC.Center, Nothing}(grid)
 
-    side_drag_coefficient = convert(eltype(grid), side_drag_coefficient)
-    u_bc = OC.FluxBoundaryCondition(
-        u_immersed_side_drag,
-        discrete_form = true,
-        parameters = side_drag_coefficient,
-    )
-    v_bc = OC.FluxBoundaryCondition(
-        v_immersed_side_drag,
-        discrete_form = true,
-        parameters = side_drag_coefficient,
-    )
-
-    immersed_u_bc =
-        OC.ImmersedBoundaries.ImmersedBoundaryCondition(south = u_bc, north = u_bc)
-    immersed_v_bc =
-        OC.ImmersedBoundaries.ImmersedBoundaryCondition(west = v_bc, east = v_bc)
-
+    # No slip on coastlines
     u_bcs = correct_tripolar_bcs(
         grid,
         OC.FieldBoundaryConditions(
             grid,
             (OC.Face(), OC.Center(), nothing);
-            immersed = immersed_u_bc,
+            immersed = OC.ValueBoundaryCondition(0),
         ),
     )
     v_bcs = correct_tripolar_bcs(
@@ -199,7 +175,7 @@ function sea_ice_simulation(
         OC.FieldBoundaryConditions(
             grid,
             (OC.Center(), OC.Face(), nothing);
-            immersed = immersed_v_bc,
+            immersed = OC.ValueBoundaryCondition(0),
         ),
     )
 
@@ -240,15 +216,17 @@ ocean_surface_height(ocean::OC.Simulation, FT) = ocean.model.free_surface.displa
 function sea_ice_dynamics(
     grid,
     ocean = nothing;
-    sea_ice_ocean_drag_coefficient = 3.24e-3,
+    sea_ice_ocean_drag_coefficient = 5.5e-3,
+    sea_ice_ocean_drag_reference_depth = 6,
+    basal_stress = CSI.LandfastBasalStress(eltype(grid)),
     rheology = CSI.ElastoViscoPlasticRheology(),
     coriolis = default_coriolis(ocean),
     free_drift = nothing,
-    solver = CSI.SplitExplicitSolver(grid; substeps = 100),
+    solver = CSI.SplitExplicitSolver(grid; substeps = 150),
 )
 
     FT = eltype(grid)
-    SSU, SSV = ocean_surface_velocities(ocean)
+    SSU, SSV = surface_layer_velocities(ocean, sea_ice_ocean_drag_reference_depth)
     SSH = ocean_surface_height(ocean, FT)
 
     sea_ice_ocean_drag_coefficient = convert(FT, sea_ice_ocean_drag_coefficient)
@@ -282,6 +260,7 @@ function sea_ice_dynamics(
         ocean_surface_height = SSH,
         top_momentum_stress = (u = τua, v = τva),
         bottom_momentum_stress = τo,
+        basal_stress,
         rheology,
         free_drift,
         solver,

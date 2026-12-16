@@ -35,6 +35,9 @@ The compat entries require Oceananigans 0.120.
     diffusivity of 800 m² s⁻¹, a 50-day biharmonic timescale, implicit vertical advection above a
     CFL of 1, 300 barotropic substeps, and an emissivity of 1. `ocean_vertical_levels` applies
     only to the simplified ocean.
+  - The sea ice–ocean drag coefficient is 5.5e-3, with the ocean velocity averaged over the top 6 m,
+    the ice is held by landfast basal stress over shallow bathymetry, its velocity vanishes on
+    coastlines (no slip, replacing the side drag), and the EVP solver takes 150 substeps.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

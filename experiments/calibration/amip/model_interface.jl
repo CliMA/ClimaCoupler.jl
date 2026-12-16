@@ -47,9 +47,9 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
     config_dict = ClimaCoupler.Input.get_coupler_config_dict(config.config_file)
     output_dir_root = config.output_dir
 
-    (; sample_date_ranges, spinup, extend) = config
+    (; sample_date_ranges, spinup) = config
     start_date = first(sample_date_ranges[iter + 1]) - spinup
-    end_date = last(sample_date_ranges[iter + 1]) + extend
+    end_date = last(sample_date_ranges[iter + 1])
     CalibrationTools.update_timespan!(config_dict, start_date, end_date)
 
     # Set member parameter file

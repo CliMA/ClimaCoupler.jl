@@ -25,60 +25,78 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
 One loss field of a calibration. See the `Observable` constructor.
 """
 struct Observable{F}
-    "Short name of the field, as in `default_data_loader` and `model_var`"
+    "Name of the observable in the loss"
     name::String
 
     "Function from an `OutputVar` to an `OutputVar`, applied to the observation and the
     model output alike"
     reduce::F
 
-    "Model error as a fraction of the observed mean, for a field that keeps latitude"
+    "Model error as a fraction of the reduced observable's mean across covariance dates"
     model_error_fraction::Union{Nothing, Float64}
 
-    "Standard deviation of independent noise in the field's units, for a field reduced to
-    one value per date"
+    "Per-entry error scale in the field's units, for independent diagonal noise"
     noise_sd::Union{Nothing, Float64}
+
+    "Short name of the field the observable is computed from, by default `name`"
+    field::String
+
+    "Effective observation count (block weight in effective-entry units), or `nothing` to
+    count every entry"
+    effective_entries::Union{Nothing, Float64}
 end
 
 """
-    Observable(; name, reduce, model_error_fraction = nothing, noise_sd = nothing)
+    Observable(; name, field = name, reduce,
+               model_error_fraction = nothing, noise_sd = nothing,
+               effective_entries = nothing)
 
-One loss field of a calibration, for example
+One loss observable. `field` names the underlying field in `default_data_loader` and
+`model_var`, and `reduce` maps each `[start, stop)` window of observations and model output
+after regridding and coverage masking.
 
-    Observable(name = "swcre", reduce = zonal_average, model_error_fraction = 0.3)
-    Observable(name = "rtmt", reduce = global_mean, noise_sd = 0.2)
-
-`name` is the short name of the field. `reduce` is a function from an `OutputVar` to an
-`OutputVar`, applied identically to the observations and the model output, after the
-regridding and coverage masking both sides share. Compose it with `seasonal_average` to
-compare seasonal means, e.g. `seasonal_average ∘ zonal_average`, and set `extend` to match.
-
-Give exactly one of `model_error_fraction` and `noise_sd`. A field that keeps latitude
-takes `model_error_fraction`, the model error as a fraction of the observed mean
-(`make_observation_vector` in `experiments/calibration/amip/generate_observations.jl`). A
-field reduced to one value per date takes `noise_sd`, independent noise in its own units,
-whose value sets its weight against the other fields.
+Give exactly one of `model_error_fraction` (`SVDplusD` covariance across
+`covariance_date_ranges` with model error as a fraction of the mean) and `noise_sd`
+(diagonal covariance in physical units). Setting `effective_entries` scales the block's
+covariance by `n_entries / effective_entries` so it counts as `effective_entries`
+independent observations; `nothing` leaves it unscaled.
 """
-function Observable(; name, reduce, model_error_fraction = nothing, noise_sd = nothing)
+function Observable(;
+    name,
+    reduce,
+    model_error_fraction = nothing,
+    noise_sd = nothing,
+    field = name,
+    effective_entries = nothing,
+)
+    obs_name = String(name)
+    obs_field = String(field)
     isnothing(model_error_fraction) == isnothing(noise_sd) &&
-        error("Observable $name needs exactly one of model_error_fraction and noise_sd")
+        error("Observable $obs_name needs exactly one of model_error_fraction and noise_sd")
+    isnothing(effective_entries) ||
+        effective_entries > 0 ||
+        error(
+            "Observable $obs_name needs positive effective_entries, got $effective_entries",
+        )
     to_float(x) = isnothing(x) ? nothing : Float64(x)
     return Observable(
-        String(name),
+        obs_name,
         reduce,
         to_float(model_error_fraction),
         to_float(noise_sd),
+        obs_field,
+        to_float(effective_entries),
     )
 end
 
 """
-    struct CalibrateConfig{SPINUP <: Dates.Period, EXTEND <: Dates.Period}
+    struct CalibrateConfig{SPINUP <: Dates.Period, PRIORS}
 
 A configuration struct for keeping track of multiple fields that are of interest
 to a user running calibration, or that are needed in multiple places (e.g., for
 ensemble members and generating observations).
 """
-struct CalibrateConfig{SPINUP <: Dates.Period, EXTEND <: Dates.Period, PRIORS}
+struct CalibrateConfig{SPINUP <: Dates.Period, PRIORS}
     "Configuration file to use for ClimaCoupler simulation"
     config_file::String
 
@@ -91,15 +109,12 @@ struct CalibrateConfig{SPINUP <: Dates.Period, EXTEND <: Dates.Period, PRIORS}
     "The number of iterations to run the calibration for"
     n_iterations::Int64
 
-    "The target date range of each iteration (`n_iterations + 1` entries), which also sets
-    the start and end dates of its simulations"
+    "The target `[start, stop)` date window of each iteration (`n_iterations + 1` entries),
+    which also sets the start and end dates of its simulations"
     sample_date_ranges::Vector{NTuple{2, Dates.DateTime}}
 
-    "The date ranges whose observations estimate the noise covariance"
+    "The `[start, stop)` date windows whose observations estimate the noise covariance"
     covariance_date_ranges::Vector{NTuple{2, Dates.DateTime}}
-
-    "The amount of time to run a simulation after the end of its target date range"
-    extend::EXTEND
 
     "The amount of time to run a simulation before the start of its target date range"
     spinup::SPINUP
@@ -126,7 +141,6 @@ end
         n_iterations::Integer,
         sample_date_ranges,
         covariance_date_ranges = [],
-        extend::Dates.Period,
         spinup::Dates.Period,
         output_dir,
         rng_seed = 42,
@@ -148,19 +162,13 @@ Keyword arguments
 
 - `n_iterations`: The number of iterations to run the calibration for.
 
-- `sample_date_ranges`: The target date ranges, each once. Iterations cycle through them in
-  order, one per iteration. The dates should be the same as found in the time series data
-  of the observations after the `reduce` functions, e.g. `(DateTime(2010, 9, 1),
-  DateTime(2010, 9, 1))` for SON 2010 seasonal means.
+- `sample_date_ranges`: Target `[start, stop)` windows (start included, stop excluded),
+  cycled one per iteration. Each member runs from `start - spinup` to `stop`, and
+  [`slice_window`](@ref) slices `[start, stop)` before `reduce` runs.
 
-- `covariance_date_ranges`: The date ranges whose observations estimate the noise
-  covariance, typically the same season in about ten years. Required to generate
+- `covariance_date_ranges`: The `[start, stop)` windows whose observations estimate the
+  noise covariance, using the same window span as `sample_date_ranges`. Required to generate
   observations.
-
-- `extend`: The amount of time to run the simulation after the end date
-  determined by `sample_date_ranges`. For seasonal averages, `extend` should be
-  `Dates.Month(3)` and for monthly averages, `extend` should be
-  `Dates.Month(1)`.
 
 - `spinup`: The amount of time to run the simulation before the start date
   determined by `sample_date_ranges`.
@@ -183,7 +191,6 @@ function CalibrateConfig(;
     n_iterations::Integer,
     sample_date_ranges,
     covariance_date_ranges = [],
-    extend::Dates.Period,
     spinup::Dates.Period,
     output_dir,
     rng_seed = 42,
@@ -196,7 +203,6 @@ function CalibrateConfig(;
     isempty(sample_date_ranges) &&
         error("Cannot run calibration with no date ranges for the samples")
 
-    sign(extend) == -1 && error("The period to extend ($extend) by should be positive")
     sign(spinup) == -1 && error("The period to spin up ($spinup) by should be positive")
 
     n_iterations > 0 || error("The number of iterations ($n_iterations) should be positive")
@@ -211,7 +217,7 @@ function CalibrateConfig(;
     covariance_date_ranges = to_datetimes(covariance_date_ranges)
 
     for (start_date, stop_date) in vcat(sample_date_ranges, covariance_date_ranges)
-        start_date <= stop_date || error(
+        start_date < stop_date || error(
             "The start date ($start_date) should be before the stop date ($stop_date)",
         )
     end
@@ -226,7 +232,6 @@ function CalibrateConfig(;
         n_iterations,
         sample_date_ranges,
         covariance_date_ranges,
-        extend,
         spinup,
         output_dir,
         rng_seed,
@@ -235,6 +240,9 @@ function CalibrateConfig(;
     )
 
 end
+
+observation_vector_path(output_dir) = joinpath(output_dir, "observation_vec.jld2")
+coverage_mask_path(output_dir) = joinpath(output_dir, "coverage_masks.jld2")
 
 """
     AbstractDataLoader
@@ -272,58 +280,42 @@ end
 """
     CompositeDataLoader
 
-A struct for simplifying the process of loading multiple variables from multiple
-data loaders.
+A struct for loading multiple variables from multiple data loaders. Accepts both concrete
+`AbstractDataLoader` instances and `AbstractDataLoader` types (constructed lazily on first
+use of one of their variables).
 """
 struct CompositeDataLoader <: AbstractDataLoader
-    """A dictionary mapping each variable short name to the `AbstractDataLoader`
-    responsible for loading it."""
-    varname_to_loaders::Dict{String, AbstractDataLoader}
-
-    """A list of available variables to load."""
+    varname_to_loaders::Dict{String, Union{AbstractDataLoader, Type{<:AbstractDataLoader}}}
     available_vars::Set{String}
 end
 
 """
-    CompositeDataLoader(loaders::AbstractDataLoader...; varname_to_loader = Dict())
+    CompositeDataLoader(loaders...; varname_to_loader = Dict())
 
-Construct a `CompositeDataLoader` from multiple data loaders.
+Construct a `CompositeDataLoader` from `AbstractDataLoader` instances or types. Passing a
+type (such as `CERESDataLoader`) defers constructing the loader and resolving its artifact
+until one of its variables is requested.
 
-The keyword argument `varname_to_loader` is a dictionary mapping variable names
-to `AbstractDataLoader`s. When multiple data loaders provide the same variable,
-use `varname_to_loader` to specify which loader to use for each variable. If a
-variable name is not provided in `varname_to_loader` and multiple loaders
-provide the same variable, an error is thrown.
-
-See the example below for how to use `CompositeDataLoader`.
-
-```julia
-composite_data_loader = CompositeDataLoader(ERA5DataLoader(), CERESDataLoader())
-
-# If pr is added to ERA5DataLoader, then you can specify to load pr from
-# GPCPDataLoader
-era5_data_loader = ERA5DataLoader()
-gpcp_data_loader = GPCPDataLoader()
-composite_data_loader = CompositeDataLoader(
-    era5_data_loader,
-    gpcp_data_loader;
-    varname_to_loader = Dict("pr" => gpcp_data_loader)
-)
-```
+Use `varname_to_loader` to resolve variable names shared by multiple loaders.
 """
-function CompositeDataLoader(loaders::AbstractDataLoader...; varname_to_loader = Dict())
-    varname_to_loader = Dict{String, AbstractDataLoader}(varname_to_loader)
-    for (varname, loader) in varname_to_loader
+function CompositeDataLoader(
+    loaders::Union{AbstractDataLoader, Type{<:AbstractDataLoader}}...;
+    varname_to_loader = Dict(),
+)
+    varname_to_loaders =
+        Dict{String, Union{AbstractDataLoader, Type{<:AbstractDataLoader}}}(
+            varname_to_loader,
+        )
+    for (varname, loader) in varname_to_loaders
+        loader_name = loader isa Type ? nameof(loader) : nameof(typeof(loader))
         varname in available_vars(loader) ||
-            error("$varname is not available in $(nameof(typeof(loader)))")
+            error("$varname is not available in $loader_name")
     end
 
-    # The variable names being the same is a problem when there is ambiguity
-    # for which data loaders to get it from
     if length(loaders) != 1
         all_varnames = available_vars.(loaders)
         shared_varnames = intersect(all_varnames...)
-        setdiff!(shared_varnames, keys(varname_to_loader))
+        setdiff!(shared_varnames, keys(varname_to_loaders))
         if !isempty(shared_varnames)
             error("There are shared variable names between data loaders")
         end
@@ -331,24 +323,32 @@ function CompositeDataLoader(loaders::AbstractDataLoader...; varname_to_loader =
 
     for loader in loaders
         for varname in available_vars(loader)
-            varname in keys(varname_to_loader) && continue
-            varname_to_loader[varname] = loader
+            varname in keys(varname_to_loaders) && continue
+            varname_to_loaders[varname] = loader
         end
     end
-    return CompositeDataLoader(varname_to_loader, Set(keys(varname_to_loader)))
+    return CompositeDataLoader(varname_to_loaders, Set(keys(varname_to_loaders)))
 end
 
 """
     find_source_loader(loader::CompositeDataLoader, short_name::String)
 
-Find the loader for `short_name` in `loader`.
+Find (and lazily construct if needed) the loader for `short_name` in `loader`.
 """
 function find_source_loader(loader::CompositeDataLoader, short_name::String)
     (; varname_to_loaders) = loader
     short_name in keys(varname_to_loaders) || error(
         "$short_name is not available for this composite data loader. Use available_vars to see all available variables",
     )
-    return varname_to_loaders[short_name]
+    entry = varname_to_loaders[short_name]
+    if entry isa Type
+        instance = entry()
+        for (k, v) in varname_to_loaders
+            v === entry && (varname_to_loaders[k] = instance)
+        end
+        return instance
+    end
+    return entry
 end
 
 """
@@ -356,20 +356,19 @@ end
 
 Get the preprocessed `OutputVar` with the name `short_name`.
 """
-function Base.get(loader::CompositeDataLoader, short_name::String)
-    (; varname_to_loaders) = loader
-    short_name in keys(varname_to_loaders) || error(
-        "$short_name is not available to load from this composite data loader. Use available_vars to see all available variables",
-    )
-    return get(varname_to_loaders[short_name], short_name)
-end
+Base.get(loader::CompositeDataLoader, short_name::String) =
+    get(find_source_loader(loader, short_name), short_name)
 
 function Base.show(io::IO, data_loader::CompositeDataLoader)
     printstyled(io, "CompositeDataLoader", bold = true, color = :green)
-    data_loaders = unique(values(data_loader.varname_to_loaders))
-    for data_loader in data_loaders
+    for entry in unique(values(data_loader.varname_to_loaders))
         print(io, "\n  ")
-        show(io, data_loader)
+        if entry isa Type
+            printstyled(io, nameof(entry), bold = true, color = :green)
+            print(io, ": ", join(sort(collect(available_vars(entry))), ", "))
+        else
+            show(io, entry)
+        end
     end
 end
 
@@ -956,26 +955,32 @@ function drop_empty_times(var; max_nan_frac = 0.99)
     return ClimaAnalysis.select(var; by = ClimaAnalysis.Index(), time = keep)
 end
 
+available_vars(::Type{ERA5DataLoader}) = Set(last.(ERA5_TO_CLIMA_NAMES))
+available_vars(::Type{CERESDataLoader}) =
+    Set(last.(CERES_TO_CLIMA_NAMES)) ∪ CERES_DERIVED_VARS
+available_vars(::Type{GPCPDataLoader}) = Set(last.(GPCP_TO_CLIMA_NAMES))
+available_vars(::Type{ERA5PressureLevelDataLoader}) =
+    Set(last.(ERA5_PRESSURE_LEVEL_TO_CLIMA_NAMES))
+available_vars(::Type{ModisDataLoader}) = Set(last.(MODIS_TO_CLIMA_NAMES))
+available_vars(::Type{CalipsoDataLoader}) = Set(last.(CALIPSO_TO_CLIMA_NAMES))
+available_vars(::Type{MACDataLoader}) = Set(last.(MAC_TO_CLIMA_NAMES))
+
 """
     default_data_loader()
 
-One loader for every observation a calibration can use, by short name: ERA5 pressure-level
-`ta`, `hus`, `hur`; ERA5 surface `hfls`, `hfss`, `rsus`, `rlus`; CERES `rsut`, `rlut`, their
-clear-sky versions, `swcre`, `lwcre` and `rtmt`; MODIS `clivi`; MAC `lwp`; GPCP `pr`.
-To add an observation, add its loader here. Each field needs a model counterpart in
-`model_var`.
+Lazy `CompositeDataLoader` for all default calibration observations. Each underlying loader
+and its artifact are resolved only when one of its variables is requested.
 """
 function default_data_loader()
-    mac = MACDataLoader()
     return CompositeDataLoader(
-        ERA5PressureLevelDataLoader(),
-        ERA5DataLoader(),
-        CERESDataLoader(),
-        ModisDataLoader(),
-        mac,
-        GPCPDataLoader();
+        ERA5PressureLevelDataLoader,
+        ERA5DataLoader,
+        CERESDataLoader,
+        ModisDataLoader,
+        MACDataLoader,
+        GPCPDataLoader;
         # MODIS also provides `lwp`; MAC's is the one used.
-        varname_to_loader = Dict("lwp" => mac),
+        varname_to_loader = Dict("lwp" => MACDataLoader),
     )
 end
 
@@ -1239,5 +1244,7 @@ function emulate_diagnostics!(sim, t_end)
     foreach(close, output_writers)
     return nothing
 end
+
+include(joinpath(@__DIR__, "CalibrationTools", "reductions.jl"))
 
 end

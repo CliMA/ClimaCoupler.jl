@@ -88,6 +88,25 @@ get(data_loader, "er")
 nothing # hide
 ```
 
+## Building a loss
+
+A calibration's loss is the list of [`Observable`](@ref)s in its [`CalibrateConfig`](@ref).
+Each `[start, stop)` window is sliced ([`slice_window`](@ref)) before `reduce` runs on
+both observations and model output. See
+`experiments/calibration/amip/config/year2010_rsut_rlut_pr.jl` for a complete example using
+these reductions and `effective_entries`.
+
+| `reduce`             | Output                                                         |
+|----------------------|----------------------------------------------------------------|
+| `identity`           | monthly means                                                  |
+| `time_mean`          | window mean, dated by its first timestamp                      |
+| `remove_time_mean`   | each slice minus the window mean                               |
+| `seasonal_average`   | 3-month seasonal means (DJF, MAM, JJA, SON), dated by month 1  |
+| `global_mean`        | `cosd(lat)`-weighted horizontal mean                           |
+| `zonal_average`      | zonal mean                                                     |
+| `remove_global_mean` | field minus its horizontal mean                                |
+| `seasonal_anomaly`   | `remove_time_mean ∘ seasonal_average`                          |
+
 ## CalibrationTools API
 
 ```@docs
@@ -95,6 +114,15 @@ CalibrationTools.CalibrateConfig
 CalibrationTools.CalibrateConfig()
 CalibrationTools.Observable
 CalibrationTools.Observable()
+CalibrationTools.slice_window
+CalibrationTools.time_mean
+CalibrationTools.remove_time_mean
+CalibrationTools.seasonal_average
+CalibrationTools.zonal_average
+CalibrationTools.global_mean
+CalibrationTools.remove_global_mean
+CalibrationTools.seasonal_anomaly
+CalibrationTools.coverage_mask
 CalibrationTools.ERA5DataLoader
 CalibrationTools.ERA5DataLoader()
 CalibrationTools.CERESDataLoader

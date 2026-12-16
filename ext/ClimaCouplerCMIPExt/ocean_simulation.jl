@@ -285,8 +285,8 @@ The fields the coupler writes to force `ocean` at its surface:
 - `freshwater_heat_content`: the temperature carried by that freshwater [°C m s⁻¹];
 - `shortwave`: the temperature flux of the shortwave absorbed below the surface [°C m s⁻¹],
   positive upward;
-- `barotropic_potential`: the atmospheric surface pressure divided by the reference
-  density [m² s⁻²].
+- `barotropic_potential`: the air pressure at the atmosphere's lowest level divided by the
+  reference density [m² s⁻²].
 """
 function ocean_surface_forcing(ocean)
     (; velocities, tracers, forcing) = ocean.model

@@ -600,10 +600,12 @@ NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::ITime)
     return nothing
 end
 
-# Fill the halos of the freshwater flux, and recompute halos, tendencies, and diagnostics
-# from the temperature the ocean–sea ice fluxes adjusted since the last step.
+# Fill the halos of the freshwater flux and the barotropic potential, and recompute halos,
+# tendencies, and diagnostics from the temperature the ocean–sea ice fluxes adjusted since
+# the last step.
 function prepare_ocean_step!(sim::OceananigansSimulation)
     OC.fill_halo_regions!(sim.surface_forcing.η)
+    OC.fill_halo_regions!(sim.surface_forcing.barotropic_potential)
     OC.TimeSteppers.update_state!(sim.ocean.model)
     return nothing
 end
@@ -631,19 +633,21 @@ Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_diffuse_albedo}
     FieldExchanger.import_atmos_fields!(csf, sim::OceananigansSimulation, atmos_sim)
 
 Import `csf.SW_d_diffuse` [W m⁻²], the diffuse part of the downwelling shortwave
-`csf.SW_d`, which open water reflects with its diffuse albedo.
+`csf.SW_d`, which open water reflects with its diffuse albedo, and `csf.P_atmos` [Pa], the
+air pressure at the atmosphere's lowest level.
 """
 function FieldExchanger.import_atmos_fields!(csf, ::OceananigansSimulation, atmos_sim)
     Interfacer.get_field!(csf.SW_d_diffuse, atmos_sim, Val(:diffuse_fraction))
     csf.SW_d_diffuse .*= csf.SW_d
+    Interfacer.get_field!(csf.P_atmos, atmos_sim, Val(:air_pressure))
     return nothing
 end
 
 Interfacer.add_coupler_fields!(coupler_field_names, ::OceananigansSimulation) =
-    push!(coupler_field_names, :SW_d_diffuse, :F_runoff)
+    push!(coupler_field_names, :SW_d_diffuse, :F_runoff, :P_atmos)
 
 FieldExchanger.accumulated_coupler_fields(::OceananigansSimulation) =
-    (:SW_d, :SW_d_diffuse, :LW_d, :P_liq, :P_snow, :F_runoff)
+    (:SW_d, :SW_d_diffuse, :LW_d, :P_liq, :P_snow, :F_runoff, :P_atmos)
 
 # NOTE: This is 3D, but it will be remapped to 2D
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_temperature}) =
@@ -916,8 +920,9 @@ Update the ocean simulation with the provided fields, which have been filled in
 by the coupler.
 
 Set the shortwave absorbed below the surface, the part of the surface temperature flux due to
-longwave radiation and to the snow that melts in the ocean, and the freshwater flux of
-precipitation and land runoff. The rest will be updated in `update_turbulent_fluxes!`.
+longwave radiation and to the snow that melts in the ocean, the freshwater flux of
+precipitation and land runoff, and the barotropic potential of the atmospheric pressure. The
+rest will be updated in `update_turbulent_fluxes!`.
 
 This function sets the surface fluxes directly, overwriting any previous values.
 Additional contributions will be made in `update_turbulent_fluxes!` and `ocean_seaice_fluxes!`.
@@ -942,6 +947,10 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     OC.interior(oc_flux_T, :, :, 1) .= 0
     oc_flux_S = sim.surface_forcing.S
     OC.interior(oc_flux_S, :, :, 1) .= 0
+
+    # The atmospheric pressure, remapped over whole cells, wet or dry
+    Interfacer.remap!(sim.surface_forcing.barotropic_potential, csf.P_atmos, sim.remapping)
+    OC.interior(sim.surface_forcing.barotropic_potential, :, :, 1) ./= reference_density
 
     if sim.remapping.use_exchange_grid
         return push_exchange_radiation_to_ocean!(sim, csf)

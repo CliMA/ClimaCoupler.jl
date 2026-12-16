@@ -19,6 +19,8 @@ The compat entries require Oceananigans 0.120.
     the snow falling on open water.
   - The ocean absorbs the shortwave below its surface, in a red band that decays over 0.35 m
     and a blue-green band that decays over 23 m, the clearest open-ocean water (Jerlov type I).
+  - The ocean is forced by the gradient of the atmospheric pressure, taken at the atmosphere's
+    lowest level.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

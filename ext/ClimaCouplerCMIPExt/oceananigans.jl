@@ -216,11 +216,6 @@ function OceananigansSimulation(
     end
 
 
-    # Precompute COARE3 roughness parameters
-    # (These live on the coupler's exchange grid, so they must use `FT`)
-    coare3_roughness_params = CC.Fields.Field(SF.COARE3RoughnessParams{FT}, boundary_space)
-    coare3_roughness_params .= SF.COARE3RoughnessParams{FT}()
-
     # Get some ocean properties and parameters (including COARE3 roughness params)
     ocean_properties = (;
         reference_density = coupled_param_dict["density_ocean_reference"],
@@ -229,7 +224,7 @@ function OceananigansSimulation(
         C_to_K = coupled_param_dict["temperature_water_freeze"],
         latent_heat_of_fusion = coupled_param_dict["latent_heat_sublimation_at_reference"] -
                                 coupled_param_dict["latent_heat_vaporization_at_reference"],
-        coare3_roughness_params,
+        coare3_roughness_params = SF.COARE3RoughnessParams{FT}(),
     )
 
     ocean = ocean_simulation(
@@ -617,7 +612,7 @@ Interfacer.get_field(sim::OceananigansSimulation, ::Val{:area_fraction}) = sim.a
 # TODO: Better values for these, read from ClimaParams
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_model}) = :coare3
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:coare3_roughness_params}) =
-    sim.ocean_properties.coare3_roughness_params
+    Ref(sim.ocean_properties.coare3_roughness_params)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_buoyancy}) =
     eltype(sim.ocean.model)(5.8e-5)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_momentum}) =
@@ -876,7 +871,7 @@ NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
     # COARE3 roughness is spatially uniform, so the whole flux configuration
     # is a scalar kernel argument.
     config = SF.SurfaceFluxConfig(
-        SF.COARE3RoughnessParams{FT}(),
+        sim.ocean_properties.coare3_roughness_params,
         SF.ConstantGustinessSpec(FT(1)),
     )
     compute_ocean_polygon_fluxes!(fs, surface_fluxes_params, thermo_params, config)

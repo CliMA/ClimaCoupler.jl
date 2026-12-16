@@ -16,7 +16,12 @@ edmfx_upwinding: "first_order"
 edmfx_vertical_diffusion: true
 h_elem: 16
 implicit_diffusion: true
-initial_condition: "DecayingProfile"
+# Production reads ERA5 through the `wxquest_initial_conditions` ClimaArtifact, which
+# has no download stanza in `Artifacts.toml` -- it exists only where ClimaArtifacts is
+# mounted. The warmup therefore builds on the cluster, like production. Matching this
+# matters: `DecayingProfile` skips the ERA5 read and regrid entirely, so the images
+# cached none of it and a production run paid for it at launch.
+initial_condition: "WeatherModel"
 insolation: "timevarying"
 netcdf_output_at_levels: true
 ode_algo: ARS222

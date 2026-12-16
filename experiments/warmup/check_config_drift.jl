@@ -11,7 +11,11 @@ const REPO = normpath(joinpath(@__DIR__, "..", ".."))
 
 # Deviations we intend. Each key maps to the reason it differs; anything else is drift.
 const ATMOS_EXPECTED = Dict(
-    "initial_condition" => "WeatherModel needs an ERA5 artifact that is cluster-only",
+    # `initial_condition` used to be listed here as `DecayingProfile`, on the grounds that
+    # `WeatherModel` needs a cluster-only ERA5 artifact. The warmup now builds on the
+    # cluster, where that artifact is present, and the deviation was costing roughly half
+    # the residual compile left in `get_simulation`: `DecayingProfile` never reaches the
+    # ERA5 read and regrid, so no image cached it.
     "t_end" => "the workload runs briefly",
     # The coupler applies these itself in `get_atmos_config_dict`, so a standalone
     # atmosphere workload has to replicate them or it caches the wrong types.

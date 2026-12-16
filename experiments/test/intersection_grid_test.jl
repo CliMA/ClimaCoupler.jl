@@ -920,19 +920,10 @@ end
     eg_cpu = CMIPExt.build_exchange_grid(boundary_space, grid)
     eg = on_exchange_device(eg_cpu)
 
-    # Only the tracers, their top flux BCs, the grid and `eltype` are read, so
-    # a full `HydrostaticFreeSurfaceModel` is unnecessary.
-    tracer(flux) = OC.CenterField(
-        grid,
-        boundary_conditions = OC.FieldBoundaryConditions(
-            grid,
-            (OC.Center(), OC.Center(), OC.Center());
-            top = OC.FluxBoundaryCondition(flux),
-        ),
-    )
+    # Only the tracers, the grid and `eltype` are read, so a full
+    # `HydrostaticFreeSurfaceModel` is unnecessary.
     surface_field() = OC.Field{OC.Center, OC.Center, Nothing}(grid)
-    T_flux, S_flux = surface_field(), surface_field()
-    model = FakeOceanModel(grid, (; T = tracer(T_flux), S = tracer(S_flux)))
+    model = FakeOceanModel(grid, (; T = OC.CenterField(grid), S = OC.CenterField(grid)))
     T_sfc, S_sfc = FT(12), FT(35) # [°C], [psu]
     OC.set!(model.tracers.T, T_sfc)
     OC.set!(model.tracers.S, S_sfc)
@@ -951,6 +942,7 @@ end
     )
     sim = CMIPExt.OceananigansSimulation(
         (; model),
+        (; T = surface_field(), S = surface_field()),
         nothing,
         ocean_properties,
         remapping,
@@ -980,8 +972,8 @@ end
     expected_S = -S_sfc * (P_liq + P_snow + F_runoff) / reference_density
 
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
-    flux_T = cell_values(CMIPExt.surface_flux(model.tracers.T))
-    flux_S = cell_values(CMIPExt.surface_flux(model.tracers.S))
+    flux_T = cell_values(sim.surface_forcing.T)
+    flux_S = cell_values(sim.surface_forcing.S)
     r = cell_area_ratio(eg_cpu, grid)
     n_wet = 0
     # Skip the fold row, whose shadow cells are filled by mirroring rather than

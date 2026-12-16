@@ -4,6 +4,16 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### The CMIP ocean and sea ice follow the OMIP setup
+The Oceananigans ocean and ClimaSeaIce follow the OMIP setup of ClimaOcean (`OneDegree`) and
+NumericalEarth, with COARE3 atmosphere–ocean fluxes in place of OMIP's Large & Yeager fluxes.
+The compat entries require Oceananigans 0.120.
+  - The ocean's bottom drag is semi-implicit. `ocean_simulation` builds only the configuration
+    the coupler runs, and `OceananigansSimulation` keeps the fields the coupler writes to force
+    the ocean in `surface_forcing`.
+  - **Breaking:** CMIP checkpoints written before this change cannot be restored with
+    `restart_cache = true`.
+
 #### Restarted CMIP runs match uninterrupted runs
 The Oceananigans ocean and ClimaSeaIce checkpoint a cache with the forcing the coupler writes for
 their next step, the running flux sums on the exchange grid, and the ocean–sea ice interface

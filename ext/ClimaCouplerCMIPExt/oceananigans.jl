@@ -5,9 +5,10 @@ import Thermodynamics as TD
 import ClimaUtilities.TimeManager: ITime, date, counter, period
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import Dates
+import Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 
 """
-    OceananigansSimulation{SIM, A, OPROP, REMAP, SIC}
+    OceananigansSimulation{SIM, F, A, OPROP, REMAP, SIC, MDT}
 
 The ClimaCoupler simulation object used to run with Oceananigans.
 This type is used by the coupler to indicate that this simulation
@@ -15,14 +16,16 @@ is a surface/ocean simulation for dispatch.
 
 It contains the following objects:
 - `ocean::SIM`: The Oceananigans simulation object.
+- `surface_forcing::F`: The fields the coupler writes to force the ocean (see `ocean_surface_forcing`).
 - `area_fraction::A`: A ClimaCore Field representing the surface area fraction of this component model on the exchange grid.
 - `ocean_properties::OPROP`: A NamedTuple of ocean properties and parameters (including COARE3 roughness params).
 - `remapping::REMAP`: Objects needed to remap from the exchange (spectral) grid to Oceananigans spaces.
 - `ice_concentration::SIC`: An Oceananigans Field representing the sea ice concentration on the ocean/sea ice grid.
 """
-struct OceananigansSimulation{SIM, A, OPROP, REMAP, SIC, MDT} <:
+struct OceananigansSimulation{SIM, F, A, OPROP, REMAP, SIC, MDT} <:
        Interfacer.AbstractOceanSimulation
     ocean::SIM
+    surface_forcing::F
     area_fraction::A
     ocean_properties::OPROP
     remapping::REMAP
@@ -236,10 +239,10 @@ function OceananigansSimulation(
         closure,
         depth,
         Nz,
+        Δt = float(dt),
         # need to pass ρ₀ explicitly because it isn't in `Oceananigans.defaults`:
         reference_density = ocean_properties.reference_density,
     )
-    ocean.Δt = float(dt)
 
     # Set initial condition to the EN4 state estimate at start_date (monthly)
     set_ocean_initial_conditions!(ocean.model, start_date)
@@ -257,6 +260,7 @@ function OceananigansSimulation(
 
     sim = OceananigansSimulation(
         ocean,
+        ocean_surface_forcing(ocean),
         area_fraction,
         ocean_properties,
         remapping,
@@ -701,8 +705,8 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
         reference_density
 
     # Set the momentum flux BCs at the correct locations using the remapped scratch fields
-    oc_flux_u = surface_flux(sim.ocean.model.velocities.u)
-    oc_flux_v = surface_flux(sim.ocean.model.velocities.v)
+    oc_flux_u = sim.surface_forcing.u
+    oc_flux_v = sim.surface_forcing.v
     set_from_extrinsic_vector!(
         (; u = oc_flux_u, v = oc_flux_v),
         grid,
@@ -720,7 +724,7 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
 
     # TODO: Note, SW radiation penetrates the surface. Right now, we just put
     # everything on the surface, but later we will need to account for this.
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+=
         (1.0 .- ice_concentration) .* (remapped_F_lh .+ remapped_F_sh) ./
         (reference_density * heat_capacity)
@@ -731,7 +735,7 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
     moisture_fresh_water_flux =
         OC.interior(sim.remapping.scratch_field_oc1, :, :, 1) ./ reference_density
 
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
+    oc_flux_S = sim.surface_forcing.S
     surface_salinity = OC.interior(sim.ocean.model.tracers.S, :, :, grid.Nz)
     OC.interior(oc_flux_S, :, :, 1) .-=
         (1.0 .- ice_concentration) .* surface_salinity .* moisture_fresh_water_flux
@@ -839,8 +843,8 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     scatter_polys_to_cells!(τv_cells, eg, fs.scratch2)
     mirror_fold_partners!(τu_cells, grid)
     mirror_fold_partners!(τv_cells, grid)
-    oc_flux_u = surface_flux(sim.ocean.model.velocities.u)
-    oc_flux_v = surface_flux(sim.ocean.model.velocities.v)
+    oc_flux_u = sim.surface_forcing.u
+    oc_flux_v = sim.surface_forcing.v
     set_from_extrinsic_vector!(
         (; u = oc_flux_u, v = oc_flux_v),
         grid,
@@ -854,7 +858,7 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     heat_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(heat_cells, eg, fs.scratch1)
     mirror_fold_partners!(heat_cells, grid)
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
 
     # Salinity: moisture flux (upward positive) per polygon; multiplied by the
@@ -863,7 +867,7 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     moisture_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(moisture_cells, eg, fs.scratch1)
     mirror_fold_partners!(moisture_cells, grid)
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
+    oc_flux_S = sim.surface_forcing.S
     surface_salinity = OC.interior(sim.ocean.model.tracers.S, :, :, grid.Nz)
     OC.interior(oc_flux_S, :, :, 1) .-=
         surface_salinity .* OC.interior(remapping.scratch_field_oc3, :, :, 1)
@@ -935,9 +939,9 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     ice_concentration = OC.interior(sim.ice_concentration, :, :, 1)
 
     # Reset fluxes to 0 at the start of the step
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .= 0
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
+    oc_flux_S = sim.surface_forcing.S
     OC.interior(oc_flux_S, :, :, 1) .= 0
 
     if sim.remapping.use_exchange_grid
@@ -1053,7 +1057,7 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     rad_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(rad_cells, eg, fs.scratch1)
     mirror_fold_partners!(rad_cells, grid)
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
 
     runoff = fs.scratch2
@@ -1066,7 +1070,7 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     precip_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(precip_cells, eg, fs.scratch1)
     mirror_fold_partners!(precip_cells, grid)
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
+    oc_flux_S = sim.surface_forcing.S
     OC.interior(oc_flux_S, :, :, 1) .-=
         OC.interior(sim.ocean.model.tracers.S, :, :, Nz) .*
         OC.interior(remapping.scratch_field_oc3, :, :, 1)

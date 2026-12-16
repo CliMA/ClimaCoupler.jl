@@ -26,8 +26,8 @@ import ClimaComms
 
 Device-resident per-polygon scratch for the exchange-grid flux computation of
 one surface model (one instance for the ocean, one for sea ice): the gathered
-atmospheric and surface state (momentum in the UV basis; downwelling
-radiation `SW_d`/`LW_d` and precipitation `P_liq`/`P_snow`; `T_sfc` in [K]),
+atmospheric and surface state (momentum and the surface velocity `u_sfc`/`v_sfc` in the UV
+basis; downwelling radiation `SW_d`/`LW_d` and precipitation `P_liq`/`P_snow`; `T_sfc` in [K]),
 the flux outputs (`F_*`), the screen-level air temperature `T_2m` [K] and
 vapor specific humidity `q_2m` [kg/kg], running time accumulators for the slow-surface path
 (`acc_*`, with `n_acc` counting contributions), and two generic scratch
@@ -48,6 +48,8 @@ struct ExchangeFluxState{FT, VF <: AbstractVector{FT}}
     P_liq::VF
     P_snow::VF
     T_sfc::VF
+    u_sfc::VF
+    v_sfc::VF
     sic::VF
     F_sh::VF
     F_lh::VF
@@ -167,8 +169,8 @@ end
 
 # SurfaceFluxes evaluation for one polygon. Mirrors the nodal computation in
 # `FluxCalculator.compute_surface_fluxes!` (surface density and saturation
-# humidity from the atmospheric state, zero surface velocity, zero
-# displacement height), but with scalar inputs so it can run inside a kernel.
+# humidity from the atmospheric state, zero displacement height), but with
+# scalar inputs so it can run inside a kernel.
 @inline function _polygon_surface_fluxes(
     surface_fluxes_params,
     thermo_params,
@@ -183,6 +185,8 @@ end
     height_int,
     height_sfc,
     T_sfc,
+    u_sfc,
+    v_sfc,
 )
     FT = typeof(T_atmos)
     ρ_sfc = SF.surface_density(
@@ -206,7 +210,7 @@ end
         q_ice,
         ρ_atmos,
         height_int,
-        zero(uv_int), # u_sfc
+        StaticArrays.SVector(u_sfc, v_sfc),
         T_sfc,
         q_sfc,
         height_sfc,
@@ -228,6 +232,8 @@ end
     fs.height_int,
     fs.height_sfc,
     fs.T_sfc,
+    fs.u_sfc,
+    fs.v_sfc,
     fs.sic,
     fs.F_sh,
     fs.F_lh,
@@ -282,6 +288,8 @@ end
         fs.height_int[k],
         fs.height_sfc[k],
         fs.T_sfc[k],
+        fs.u_sfc[k],
+        fs.v_sfc[k],
     )
     _store_ocean_polygon_fluxes!(fs, k, out)
 end

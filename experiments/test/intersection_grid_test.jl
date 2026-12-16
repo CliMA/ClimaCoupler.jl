@@ -477,7 +477,7 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
     )
 
     # Uniform atmospheric and surface state: cool, moist air over a warmer
-    # ocean with a westerly wind.
+    # ocean with a westerly wind and an eastward current.
     state = (;
         T_atmos = FT(285),
         q_tot = FT(0.008),
@@ -489,6 +489,8 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
         height_int = FT(30),
         height_sfc = FT(0),
         T_sfc = FT(290),
+        u_sfc = FT(1),
+        v_sfc = FT(0),
     )
 
     @testset "UV <-> CT12 round trip" begin
@@ -519,6 +521,8 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
         fs.height_int .= state.height_int
         fs.height_sfc .= state.height_sfc
         fs.T_sfc .= state.T_sfc
+        fs.u_sfc .= state.u_sfc
+        fs.v_sfc .= state.v_sfc
         fs.sic .= 0
 
         CMIPExt.compute_ocean_polygon_fluxes!(
@@ -550,6 +554,16 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
         @test reference.F_turb_moisture > 0
         @test reference.F_turb_ρτxz < 0
         @test abs(reference.F_turb_ρτyz) < abs(reference.F_turb_ρτxz) * 1e-6
+
+        # Only the wind relative to the current matters
+        still_ocean = merge(state, (; u_atmos = state.u_atmos - state.u_sfc, u_sfc = FT(0)))
+        relative = CMIPExt._polygon_surface_fluxes(
+            surface_fluxes_params,
+            thermo_params,
+            config,
+            still_ocean...,
+        )
+        @test relative.F_turb_ρτxz ≈ reference.F_turb_ρτxz
 
         # Accumulators hold one contribution.
         @test fs.n_acc[] == 1

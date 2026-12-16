@@ -28,6 +28,8 @@ The compat entries require Oceananigans 0.120.
   - The atmosphere–ocean fluxes use the wind relative to the ocean's surface current.
   - The atmosphere sees the potential temperature of the ocean's top cells as the sea surface
     temperature, converted from the ocean's conservative temperature.
+  - The ocean models drop their fixed roughness lengths, which COARE3 never read:
+    `PrescribedOceanSimulation` and `OceanSlabParameters` no longer take `z0m` and `z0b`.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

@@ -939,6 +939,11 @@ end
         exchange_grid = eg,
         ocean_flux_state = CMIPExt.ExchangeFluxState{FT}(ocean_arch, eg_cpu.n_poly),
         scratch_field_oc3 = surface_field(),
+        remapper_cc_to_oc = CMIPExt.construct_remapper(
+            grid,
+            boundary_space;
+            use_intersection_grid = false,
+        ).remapper_cc_to_oc,
     )
     sim = CMIPExt.OceananigansSimulation(
         (; model),
@@ -948,6 +953,7 @@ end
             η = surface_field(),
             freshwater_heat_content = surface_field(),
             shortwave = surface_field(),
+            barotropic_potential = surface_field(),
         ),
         nothing,
         ocean_properties,
@@ -961,7 +967,8 @@ end
     uniform(v) = (f = CC.Fields.zeros(boundary_space); f .= FT(v); f)
     SW_d, SW_d_diffuse, LW_d = FT(300), FT(120), FT(350)
     P_liq, P_snow, F_runoff = FT(-1e-5), FT(-2e-6), FT(-3e-6)
-    forcing = (; SW_d, SW_d_diffuse, LW_d, P_liq, P_snow, F_runoff)
+    P_atmos = FT(1.01e5)
+    forcing = (; SW_d, SW_d_diffuse, LW_d, P_liq, P_snow, F_runoff, P_atmos)
     # Only the fields the ocean averages over its timestep
     names = FieldExchanger.accumulated_coupler_fields(sim)
     csf = NamedTuple{names}(map(name -> uniform(forcing[name]), names))
@@ -982,6 +989,7 @@ end
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
     flux_T = cell_values(sim.surface_forcing.T)
     shortwave = cell_values(sim.surface_forcing.shortwave)
+    barotropic_potential = cell_values(sim.surface_forcing.barotropic_potential)
     flux_η = cell_values(sim.surface_forcing.η)
     heat_content = cell_values(sim.surface_forcing.freshwater_heat_content)
     r = cell_area_ratio(eg_cpu, grid)
@@ -989,6 +997,8 @@ end
     # Skip the fold row, whose shadow cells are filled by mirroring rather than
     # by the scatter.
     for c in 1:((Ny - 1) * Nx)
+        # The pressure covers dry cells too
+        @test barotropic_potential[c] ≈ P_atmos / reference_density rtol = 1e-12
         if eg_cpu.oc_wet_area[c] > 0
             n_wet += 1
             @test flux_T[c] ≈ expected_T * r[c] rtol = 1e-12

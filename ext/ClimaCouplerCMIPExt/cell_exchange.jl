@@ -19,6 +19,10 @@ rest are cells read from other processes, grouped by process.
   processes' cells), receive into `returned`, located per stored cell by the
   CSR `returned_ptr`, `returned_pos`.
 - `plan`: peer processes and message lengths.
+
+The buffers hold up to `length(pull)` fields per cell, field index fastest, so the
+`N` fields sent to one process are contiguous; `pull[N]` and `push[N]` exchange
+`N` fields in one message per process.
 """
 struct CellExchange{C, P, VI, VF, G}
     context::C
@@ -39,6 +43,7 @@ function CellExchange(
     context,
     plan,
     n_local,
+    max_fields,
     send_slots,
     returned_ptr,
     returned_pos,
@@ -48,23 +53,29 @@ function CellExchange(
     returned,
 )
     (; send_pids, send_lengths, recv_pids, recv_lengths) = plan
-    pull = ClimaComms.graph_context(
-        context,
-        sent,
-        send_lengths,
-        send_pids,
-        remote,
-        recv_lengths,
-        recv_pids,
+    pull = ntuple(
+        n -> ClimaComms.graph_context(
+            context,
+            sent,
+            n .* send_lengths,
+            send_pids,
+            remote,
+            n .* recv_lengths,
+            recv_pids,
+        ),
+        max_fields,
     )
-    push = ClimaComms.graph_context(
-        context,
-        remote_partial,
-        recv_lengths,
-        recv_pids,
-        returned,
-        send_lengths,
-        send_pids,
+    push = ntuple(
+        n -> ClimaComms.graph_context(
+            context,
+            remote_partial,
+            n .* recv_lengths,
+            recv_pids,
+            returned,
+            n .* send_lengths,
+            send_pids,
+        ),
+        max_fields,
     )
     return CellExchange(
         context,
@@ -83,12 +94,12 @@ function CellExchange(
 end
 
 """
-    CellExchange(FT, context, plan, n_local)
+    CellExchange(FT, context, plan, n_local, max_fields)
 
-A zeroed `CellExchange` on the CPU with `FT` buffers, for the `plan` of
-[`plan_cell_exchange`](@ref).
+A zeroed `CellExchange` on the CPU with `FT` buffers for up to `max_fields` fields
+per exchange, for the `plan` of [`plan_cell_exchange`](@ref).
 """
-function CellExchange(::Type{FT}, context, plan, n_local) where {FT}
+function CellExchange(::Type{FT}, context, plan, n_local, max_fields) where {FT}
     send_slots = Int32.(plan.send_slots)
     returned_ptr, returned_pos = _build_csr(plan.send_slots, n_local)
     n_send, n_recv = length(send_slots), sum(plan.recv_lengths; init = 0)
@@ -96,13 +107,14 @@ function CellExchange(::Type{FT}, context, plan, n_local) where {FT}
         context,
         plan,
         n_local,
+        max_fields,
         send_slots,
         returned_ptr,
         returned_pos,
-        zeros(FT, n_send),
-        zeros(FT, n_recv),
-        zeros(FT, n_recv),
-        zeros(FT, n_send),
+        zeros(FT, max_fields * n_send),
+        zeros(FT, max_fields * n_recv),
+        zeros(FT, max_fields * n_recv),
+        zeros(FT, max_fields * n_send),
     )
 end
 
@@ -111,6 +123,7 @@ Adapt.adapt_structure(to, cx::CellExchange) = CellExchange(
     cx.context,
     cx.plan,
     cx.n_local,
+    length(cx.pull),
     Adapt.adapt(to, cx.send_slots),
     Adapt.adapt(to, cx.returned_ptr),
     Adapt.adapt(to, cx.returned_pos),
@@ -146,41 +159,53 @@ function plan_cell_exchange(context, grid_oc, n_cells, used_cells)
     return slot, owned, plan
 end
 
-@kernel function _copy_slots_kernel!(dst, src, slots)
+# dst[N (i-1) + j] = srcs[j][slots[i]]: field j of the i-th sent cell
+@kernel function _copy_slots_kernel!(dst, srcs::NTuple{N, Any}, slots) where {N}
     i = @index(Global)
-    @inbounds dst[i] = src[slots[i]]
+    @inbounds begin
+        c = slots[i]
+        foreach((src, j) -> (dst[N * (i - 1) + j] = src[c]), srcs, ntuple(identity, Val(N)))
+    end
 end
 
 """
-    pull_cells!(cx::CellExchange, cell_values)
+    pull_cells!(cx::CellExchange, cell_values::Tuple)
 
 Receive into `cx.remote` the values of the cells this process uses from the
-others, sending them the values in `cell_values` of the cells they use.
+others, sending them the values in `cell_values` of the cells they use. Each
+element of `cell_values` is one field; the received field `j` of remote cell `r`
+is `cx.remote[N (r-1) + j]` for `N` fields.
 """
-function pull_cells!(cx::CellExchange, cell_values)
+function pull_cells!(cx::CellExchange, cell_values::NTuple{N, Any}) where {N}
+    N <= length(cx.pull) ||
+        error("A CellExchange moves at most $(length(cx.pull)) fields at once, not $N.")
+    isempty(cx.sent) && isempty(cx.remote) && return cx.remote
     backend = KernelAbstractions.get_backend(cx.sent)
     isempty(cx.sent) || launch_kernel!(
         _copy_slots_kernel!,
         backend,
-        length(cx.sent),
+        length(cx.send_slots),
         cx.sent,
         cell_values,
         cx.send_slots,
     )
     KernelAbstractions.synchronize(backend)
-    ClimaComms.start(cx.pull)
-    ClimaComms.finish(cx.pull)
+    ClimaComms.start(cx.pull[N])
+    ClimaComms.finish(cx.pull[N])
     return cx.remote
 end
 
 """
-    push_partials!(cx::CellExchange)
+    push_partials!(cx::CellExchange, n_fields)
 
-Send `cx.remote_partial` to the processes storing those cells and receive the
-partial sums of the stored cells into `cx.returned`.
+Send the `n_fields` fields of `cx.remote_partial` to the processes storing those
+cells and receive the partial sums of the stored cells into `cx.returned`, laid
+out as in [`pull_cells!`](@ref).
 """
-function push_partials!(cx::CellExchange)
-    ClimaComms.start(cx.push)
-    ClimaComms.finish(cx.push)
+function push_partials!(cx::CellExchange, n_fields)
+    isempty(cx.remote_partial) && isempty(cx.returned) && return cx.returned
+    KernelAbstractions.synchronize(KernelAbstractions.get_backend(cx.remote_partial))
+    ClimaComms.start(cx.push[n_fields])
+    ClimaComms.finish(cx.push[n_fields])
     return cx.returned
 end

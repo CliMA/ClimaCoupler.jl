@@ -730,43 +730,40 @@ NVTX.@annotate function compute_ice_exchange_fluxes!(
     gather_atmos_state_to_polys!(fs, eg, csf, remapping.temp_uv_vec, remapping.uv_basis)
     gather_downward_fluxes!((; fs.SW_d, fs.LW_d), remapping, csf)
 
-    # Ice state from the owning cells. Conductive resistance
-    # R = h_ice/k_ice + h_snow/k_snow (series; reduces to h_ice/k_ice with no
-    # snow layer).
-    gather_cells_to_polys!(
-        fs.sic,
-        eg,
-        vec(OC.interior(sim.ice.model.ice_concentration, :, :, 1)),
+    # Ice state from the owning cells, with the surface temperature of the last
+    # timestep as the guess, gathered in one exchange.
+    ice = sim.ice.model
+    poly_state = (fs.sic, is.R, is.T_i, fs.T_sfc)
+    cell_state = (
+        vec(OC.interior(ice.ice_concentration, :, :, 1)),
+        vec(OC.interior(ice.ice_thickness, :, :, 1)),
+        vec(OC.interior(sim.ocean_ice_interface.temperature, :, :, 1)),
+        vec(OC.interior(top_thermodynamics(sim).top_surface_temperature, :, :, 1)),
     )
-    gather_cells_to_polys!(is.R, eg, vec(OC.interior(sim.ice.model.ice_thickness, :, :, 1)))
-    ice_heat_flux = sim.ice.model.ice_thermodynamics.internal_heat_flux
+    snow_thermo = ice.snow_thermodynamics
+    if isnothing(snow_thermo)
+        gather_cells_to_polys!(poly_state, eg, cell_state)
+    else
+        gather_cells_to_polys!(
+            (poly_state..., fs.scratch1),
+            eg,
+            (cell_state..., vec(OC.interior(ice.snow_thickness, :, :, 1))),
+        )
+    end
+
+    # Conductive resistance R = h_ice/k_ice + h_snow/k_snow (series; reduces to
+    # h_ice/k_ice with no snow layer).
+    ice_heat_flux = ice.ice_thermodynamics.internal_heat_flux
     k_ice =
         hasfield(typeof(ice_heat_flux), :conductivity) ? FT(ice_heat_flux.conductivity) :
         convert(FT, 2) # default conductivity [W m⁻¹ K⁻¹]
-    snow_thermo = sim.ice.model.snow_thermodynamics
     if isnothing(snow_thermo)
         is.R ./= k_ice
     else
         k_snow = FT(snow_thermo.internal_heat_flux.conductivity)
-        gather_cells_to_polys!(
-            fs.scratch1,
-            eg,
-            vec(OC.interior(sim.ice.model.snow_thickness, :, :, 1)),
-        )
         @. is.R = is.R / k_ice + fs.scratch1 / k_snow
     end
-    gather_cells_to_polys!(
-        is.T_i,
-        eg,
-        vec(OC.interior(sim.ocean_ice_interface.temperature, :, :, 1)),
-    )
     is.T_i .+= C_to_K
-    # Surface temperature guess from the last timestep.
-    gather_cells_to_polys!(
-        fs.T_sfc,
-        eg,
-        vec(OC.interior(top_thermodynamics(sim).top_surface_temperature, :, :, 1)),
-    )
     fs.T_sfc .+= C_to_K
 
     # Constant roughness, uniform radiative properties: scalar kernel args.
@@ -834,8 +831,7 @@ NVTX.@annotate function push_exchange_fluxes_to_ice!(sim::ClimaSeaIceSimulation)
     if !isnothing(sim.ice.model.dynamics)
         τu_cells = vec(OC.interior(remapping.scratch_field_oc1, :, :, 1))
         τv_cells = vec(OC.interior(remapping.scratch_field_oc2, :, :, 1))
-        scatter_polys_to_cells!(τu_cells, eg, fs.F_τu)
-        scatter_polys_to_cells!(τv_cells, eg, fs.F_τv)
+        scatter_polys_to_cells!((τu_cells, τv_cells), eg, (fs.F_τu, fs.F_τv))
         mirror_fold_partners!(τu_cells, grid, remapping)
         mirror_fold_partners!(τv_cells, grid, remapping)
         si_flux_u = sim.ice.model.dynamics.external_momentum_stresses.top.u
@@ -852,8 +848,7 @@ NVTX.@annotate function push_exchange_fluxes_to_ice!(sim::ClimaSeaIceSimulation)
     # update_sim! + turbulent), consistent with the skin-temperature balance.
     F_lh_cells = vec(OC.interior(remapping.scratch_field_oc1, :, :, 1))
     F_sh_cells = vec(OC.interior(remapping.scratch_field_oc2, :, :, 1))
-    scatter_polys_to_cells!(F_lh_cells, eg, fs.F_lh)
-    scatter_polys_to_cells!(F_sh_cells, eg, fs.F_sh)
+    scatter_polys_to_cells!((F_lh_cells, F_sh_cells), eg, (fs.F_lh, fs.F_sh))
     mirror_fold_partners!(F_lh_cells, grid, remapping)
     mirror_fold_partners!(F_sh_cells, grid, remapping)
     compute_ice_top_heat_flux!(

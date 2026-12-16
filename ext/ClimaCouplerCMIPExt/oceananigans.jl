@@ -845,16 +845,14 @@ function ocean_emission_temperature!(field, sim::OceananigansSimulation)
     C_to_K = eltype(fs.scratch1)(sim.ocean_properties.C_to_K)
     Nz = sim.ocean.model.grid.Nz
     gather_cells_to_polys!(
-        fs.scratch1,
+        (fs.scratch1, fs.scratch2),
         eg,
-        vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
+        (
+            vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
+            vec(OC.interior(sim.ice_concentration, :, :, 1)),
+        ),
     )
     @. fs.scratch1 = (fs.scratch1 + C_to_K)^4
-    gather_cells_to_polys!(
-        fs.scratch2,
-        eg,
-        vec(OC.interior(sim.ice_concentration, :, :, 1)),
-    )
     @. fs.scratch2 = 1 - fs.scratch2
     emission_temperature!(field, remapping, fs.scratch1, fs.scratch2)
     return field
@@ -1045,12 +1043,14 @@ NVTX.@annotate function compute_ocean_exchange_fluxes!(
     gather_atmos_state_to_polys!(fs, eg, csf, remapping.temp_uv_vec, remapping.uv_basis)
     Nz = size(sim.ocean.model.grid, 3)
     gather_cells_to_polys!(
-        fs.T_sfc,
+        (fs.T_sfc, fs.sic),
         eg,
-        vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
+        (
+            vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
+            vec(OC.interior(sim.ice_concentration, :, :, 1)),
+        ),
     )
     fs.T_sfc .+= FT(sim.ocean_properties.C_to_K)
-    gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
 
     # COARE3 roughness is spatially uniform, so the whole flux configuration
     # is a scalar kernel argument.
@@ -1089,8 +1089,7 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     @. fs.scratch2 = fs.F_τv * (1 - fs.sic) / reference_density
     τu_cells = vec(OC.interior(remapping.scratch_field_oc1, :, :, 1))
     τv_cells = vec(OC.interior(remapping.scratch_field_oc2, :, :, 1))
-    scatter_polys_to_cells!(τu_cells, eg, fs.scratch1)
-    scatter_polys_to_cells!(τv_cells, eg, fs.scratch2)
+    scatter_polys_to_cells!((τu_cells, τv_cells), eg, (fs.scratch1, fs.scratch2))
     mirror_fold_partners!(τu_cells, grid, remapping)
     mirror_fold_partners!(τv_cells, grid, remapping)
     oc_flux_u = surface_flux(sim.ocean.model.velocities.u)
@@ -1102,25 +1101,23 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
         remapping.scratch_field_oc2,
     )
 
-    # Heat: (1 - SIC)-weighted turbulent heat flux per polygon.
+    # Heat: (1 - SIC)-weighted turbulent heat flux per polygon. Salinity: moisture
+    # flux (upward positive) per polygon, multiplied by the local surface salinity
+    # at the cell level.
     @. fs.scratch1 =
         (1 - fs.sic) * (fs.F_lh + fs.F_sh) / (reference_density * heat_capacity)
-    heat_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
-    scatter_polys_to_cells!(heat_cells, eg, fs.scratch1)
+    @. fs.scratch2 = (1 - fs.sic) * fs.F_moisture / reference_density
+    heat_cells = vec(OC.interior(remapping.scratch_field_oc1, :, :, 1))
+    moisture_cells = vec(OC.interior(remapping.scratch_field_oc2, :, :, 1))
+    scatter_polys_to_cells!((heat_cells, moisture_cells), eg, (fs.scratch1, fs.scratch2))
     mirror_fold_partners!(heat_cells, grid, remapping)
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
-    OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
-
-    # Salinity: moisture flux (upward positive) per polygon; multiplied by the
-    # local surface salinity at the cell level.
-    @. fs.scratch1 = (1 - fs.sic) * fs.F_moisture / reference_density
-    moisture_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
-    scatter_polys_to_cells!(moisture_cells, eg, fs.scratch1)
     mirror_fold_partners!(moisture_cells, grid, remapping)
+    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc1, :, :, 1)
     oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
     surface_salinity = OC.interior(sim.ocean.model.tracers.S, :, :, grid.Nz)
     OC.interior(oc_flux_S, :, :, 1) .-=
-        surface_salinity .* OC.interior(remapping.scratch_field_oc3, :, :, 1)
+        surface_salinity .* OC.interior(remapping.scratch_field_oc2, :, :, 1)
     return nothing
 end
 
@@ -1297,12 +1294,14 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     # `update_sim!` runs before `compute_surface_fluxes!` in a coupling step,
     # so the surface state gathered there is one step stale here: re-gather.
     gather_cells_to_polys!(
-        fs.T_sfc,
+        (fs.T_sfc, fs.sic),
         eg,
-        vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
+        (
+            vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
+            vec(OC.interior(sim.ice_concentration, :, :, 1)),
+        ),
     )
     fs.T_sfc .+= C_to_K
-    gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
     SW_d_diffuse = fs.scratch2
     gather_downward_fluxes!(
         (;

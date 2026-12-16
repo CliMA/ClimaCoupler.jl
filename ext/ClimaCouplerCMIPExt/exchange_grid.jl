@@ -149,7 +149,7 @@ function single_process_space(boundary_space, device = ClimaComms.CPUSingleThrea
 end
 
 """
-    build_exchange_grid(boundary_space, grid_oc)
+    build_exchange_grid(boundary_space, grid_oc; max_cell_fields = 5)
 
 Construct this process's [`ExchangeGrid`](@ref) between `boundary_space` and
 `grid_oc` on the CPU in `Float64`: intersect the whole mesh with the whole ocean
@@ -157,8 +157,11 @@ grid (fold-aware), keep polygons in local elements over wet cells, and integrate
 the gather (`accumulate_principled_b`) and control-volume
 (`control_volume_weights`) weights over them. Collective over the processes of
 `boundary_space`; move the result to the device with [`on_device`](@ref).
+
+`max_cell_fields` is the most fields one cell gather or scatter moves together;
+the default fits the sea-ice state gathered in `compute_ice_exchange_fluxes!`.
 """
-function build_exchange_grid(boundary_space, grid_oc)
+function build_exchange_grid(boundary_space, grid_oc; max_cell_fields = 5)
     CRExt = get_ConservativeRegriddingCCExt()
     @assert !isnothing(CRExt) "ConservativeRegriddingClimaCoreExt must be loaded"
     GO = CRExt.GO
@@ -291,7 +294,7 @@ function build_exchange_grid(boundary_space, grid_oc)
     oc_wet_area = zeros(Float64, n_local)
     _scatter_polys_to_cells!(
         oc_wet_area,
-        CellExchange(Float64, context, plan, n_local),
+        CellExchange(Float64, context, plan, n_local, 1),
         soc_ptr,
         soc_poly,
         ones(n_poly),
@@ -305,7 +308,7 @@ function build_exchange_grid(boundary_space, grid_oc)
         i, j = mod1(c, Nx_oc), (c - 1) ÷ Nx_oc + 1
         oc_area[s] = OC.Operators.Azᶜᶜᶜ(i, j, Nz_oc, grid_oc_underlying_cpu)
     end
-    cells = CellExchange(FT, context, plan, n_local)
+    cells = CellExchange(FT, context, plan, n_local, max_cell_fields)
 
     return ExchangeGrid{FT, Vector{Int32}, Vector{FT}, typeof(cells)}(
         n_poly,
@@ -400,11 +403,22 @@ vectors, which are gathered together in one kernel launch.
 gather_nodes_to_polys!(poly_values, eg::ExchangeGrid, nodal_values, weight = eg.gweight) =
     _csr_matvec!(poly_values, eg.gpoly_ptr, eg.gnode, weight, nodal_values)
 
-@kernel function _gather_cells_kernel!(dst, oc_of_poly, src, remote, n_local)
+@kernel function _gather_cells_kernel!(
+    dsts::NTuple{N, Any},
+    oc_of_poly,
+    srcs::NTuple{N, Any},
+    remote,
+    n_local,
+) where {N}
     k = @index(Global)
     @inbounds begin
         s = oc_of_poly[k]
-        dst[k] = s <= n_local ? src[s] : remote[s - n_local]
+        if s <= n_local
+            foreach((dst, src) -> (dst[k] = src[s]), dsts, srcs)
+        else
+            r = N * (s - n_local - 1)
+            foreach((dst, j) -> (dst[k] = remote[r + j]), dsts, ntuple(identity, Val(N)))
+        end
     end
 end
 
@@ -413,18 +427,22 @@ end
 
 Copy the owning FV cell's value onto each polygon (direct indexing; each
 polygon lies inside exactly one cell). `cell_values` holds the cells this
-process stores; the others come from their processes.
+process stores; the others come from their processes. `poly_values` and
+`cell_values` may be equal-length tuples of vectors, which are gathered together
+in one exchange and one kernel launch.
 """
 function gather_cells_to_polys!(poly_values, eg::ExchangeGrid, cell_values)
-    remote = pull_cells!(eg.cells, cell_values)
-    backend = KernelAbstractions.get_backend(poly_values)
+    dsts = poly_values isa Tuple ? poly_values : (poly_values,)
+    srcs = cell_values isa Tuple ? cell_values : (cell_values,)
+    remote = pull_cells!(eg.cells, srcs)
+    backend = KernelAbstractions.get_backend(first(dsts))
     launch_kernel!(
         _gather_cells_kernel!,
         backend,
         eg.n_poly,
-        poly_values,
+        dsts,
         eg.oc_of_poly,
-        cell_values,
+        srcs,
         remote,
         eg.n_oc,
     )
@@ -491,46 +509,55 @@ function scatter_polys_to_nodes_normalized!(nodal_values, eg::ExchangeGrid, poly
     return nodal_values
 end
 
-# dst[r] = Σ_{k ∈ slot n_local + r} area_k src_k: the partial sums of the cells of other processes
-@kernel function _remote_partials_kernel!(dst, ptr, polys, area, src, n_local)
-    r = @index(Global)
-    acc = zero(eltype(dst))
-    @inbounds begin
-        s = n_local + r
-        for p in ptr[s]:(ptr[s + 1] - 1)
-            k = polys[p]
-            acc += area[k] * src[k]
-        end
-        dst[r] = acc
-    end
-end
-
-@kernel function _scatter_cells_kernel!(
+# dst[N (r-1) + j] = Σ_{k ∈ slot n_local + r} area_k srcs[j][k]: the partial sums of
+# field j over the cells of other processes
+@kernel function _remote_partials_kernel!(
     dst,
     ptr,
     polys,
     area,
+    srcs::NTuple{N, Any},
+    n_local,
+) where {N}
+    r = @index(Global)
+    accs = map(src -> zero(eltype(dst)), srcs)
+    @inbounds begin
+        s = n_local + r
+        for p in ptr[s]:(ptr[s + 1] - 1)
+            k = polys[p]
+            accs = map((acc, src) -> acc + area[k] * src[k], accs, srcs)
+        end
+        foreach((acc, j) -> (dst[N * (r - 1) + j] = acc), accs, ntuple(identity, Val(N)))
+    end
+end
+
+@kernel function _scatter_cells_kernel!(
+    dsts::NTuple{N, Any},
+    ptr,
+    polys,
+    area,
     cell_area,
-    src,
+    srcs::NTuple{N, Any},
     returned_ptr,
     returned_pos,
     returned,
-)
+) where {N}
     c = @index(Global)
     @inbounds begin
         A = cell_area[c]
         if A > 0
-            acc = zero(eltype(dst))
+            accs = map(dst -> zero(eltype(dst)), dsts)
             for p in ptr[c]:(ptr[c + 1] - 1)
                 k = polys[p]
-                acc += area[k] * src[k]
+                accs = map((acc, src) -> acc + area[k] * src[k], accs, srcs)
             end
             for p in returned_ptr[c]:(returned_ptr[c + 1] - 1)
-                acc += returned[returned_pos[p]]
+                q = N * (returned_pos[p] - 1)
+                accs = map((acc, j) -> acc + returned[q + j], accs, ntuple(identity, Val(N)))
             end
-            dst[c] = acc / A
+            foreach((dst, acc) -> (dst[c] = acc / A), dsts, accs)
         else
-            dst[c] = 0
+            foreach(dst -> (dst[c] = 0), dsts)
         end
     end
 end
@@ -546,30 +573,34 @@ function _scatter_polys_to_cells!(
     poly_area,
     cell_area,
 )
-    backend = KernelAbstractions.get_backend(cell_values)
+    dsts = cell_values isa Tuple ? cell_values : (cell_values,)
+    srcs = poly_values isa Tuple ? poly_values : (poly_values,)
+    N = length(srcs)
+    N <= length(cx.push) ||
+        error("A CellExchange moves at most $(length(cx.push)) fields at once, not $N.")
+    backend = KernelAbstractions.get_backend(first(dsts))
     isempty(cx.remote_partial) || launch_kernel!(
         _remote_partials_kernel!,
         backend,
-        length(cx.remote_partial),
+        sum(cx.plan.recv_lengths; init = 0),
         cx.remote_partial,
         soc_ptr,
         soc_poly,
         poly_area,
-        poly_values,
+        srcs,
         cx.n_local,
     )
-    KernelAbstractions.synchronize(backend)
-    returned = push_partials!(cx)
+    returned = push_partials!(cx, N)
     launch_kernel!(
         _scatter_cells_kernel!,
         backend,
         cx.n_local,
-        cell_values,
+        dsts,
         soc_ptr,
         soc_poly,
         poly_area,
         cell_area,
-        poly_values,
+        srcs,
         cx.returned_ptr,
         cx.returned_pos,
         returned,
@@ -587,6 +618,8 @@ With the defaults, `F_c` is a flux per unit FV cell area whose integral `Σ_c Az
 equals the SE-side integral `Σ_k b_area_k F_k`; pass `eg.area, eg.oc_wet_area` for the
 area-weighted mean of a state. Cells with zero `cell_area` (dry, fold shadows) are set
 to 0; run [`mirror_fold_partners!`](@ref) afterwards to fill the shadow copies.
+`cell_values` and `poly_values` may be equal-length tuples of vectors, which are
+scattered together in one exchange and one kernel launch.
 """
 scatter_polys_to_cells!(
     cell_values,

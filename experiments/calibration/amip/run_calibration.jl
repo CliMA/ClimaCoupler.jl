@@ -19,7 +19,8 @@ include(model_interface_filepath)
 
 # Choose which calibration config to use
 config_dir = joinpath(pkgdir(ClimaCoupler), "experiments", "calibration", "amip", "config")
-default_config_path = joinpath(config_dir, "son2010_cre_toa.jl")
+default_config_path =
+    joinpath(config_dir, get(ENV, "CALIBRATION_CONFIG", "son2010_cre_toa.jl"))
 
 test_calibration_config_path = joinpath(config_dir, "pipeline_test.jl")
 const TEST_CALIBRATION = haskey(ENV, "TEST_CALIBRATION")

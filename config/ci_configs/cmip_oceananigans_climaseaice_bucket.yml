@@ -5,7 +5,7 @@ atmos_progress_interval: "120secs"
 bucket_albedo_type: "map_temporal"
 coupler_diagnostics_period: "1hours"
 coupler_diagnostics_reduction: "instantaneous"
-coupler_toml: ["toml/amip_edonly.toml"]
+coupler_toml: ["toml/simple_atmos.toml"]
 dt_atmos: "120secs" # 2 minutes
 dt_cpl: "360secs" # 6 minutes
 dt_land: "720secs" # 12 minutes

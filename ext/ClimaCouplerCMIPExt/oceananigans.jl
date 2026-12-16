@@ -698,9 +698,28 @@ function FluxCalculator.surface_velocity(csf, sim::OceananigansSimulation)
     return @lazy @. StaticArrays.SVector(csf.scalar_temp3, csf.scalar_temp4)
 end
 
-# NOTE: This is 3D, but it will be remapped to 2D
+"""
+    surface_temperature!(field, sim::OceananigansSimulation)
+
+Fill `field` with the potential temperature [K] of the top cells of the ocean, and return it.
+"""
+function surface_temperature!(field, sim::OceananigansSimulation)
+    grid = sim.ocean.model.grid
+    arch = OC.Architectures.architecture(grid)
+    (; T, S) = sim.ocean.model.tracers
+    C_to_K = sim.ocean_properties.C_to_K
+    OC.Utils.launch!(arch, grid, :xy, _surface_temperature!, field, grid, T, S, C_to_K)
+    return field
+end
+
+@kernel function _surface_temperature!(θ, grid, Θ, S, C_to_K)
+    i, j = @index(Global, NTuple)
+    kᴺ = size(grid, 3)
+    @inbounds θ[i, j, 1] = θ_from_Θ(max(0, S[i, j, kᴺ]), Θ[i, j, kᴺ]) + C_to_K
+end
+
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_temperature}) =
-    sim.ocean.model.tracers.T + sim.ocean_properties.C_to_K # convert from Celsius to Kelvin
+    surface_temperature!(sim.remapping.scratch_field_oc1, sim)
 
 """
     FluxCalculator.update_turbulent_fluxes!(sim::OceananigansSimulation, fields)
@@ -846,13 +865,8 @@ NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
 
     # Gather the atmospheric and ocean-surface state onto the polygons.
     gather_atmos_state_to_polys!(fs, eg, csf, remapping.temp_uv_vec, remapping.uv_basis)
-    Nz = size(sim.ocean.model.grid, 3)
-    gather_cells_to_polys!(
-        fs.T_sfc,
-        eg,
-        vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
-    )
-    fs.T_sfc .+= FT(sim.ocean_properties.C_to_K)
+    θ = surface_temperature!(remapping.scratch_field_oc1, sim)
+    gather_cells_to_polys!(fs.T_sfc, eg, vec(OC.interior(θ, :, :, 1)))
     uₑ, vₑ = remapping.scratch_field_oc1, remapping.scratch_field_oc2
     extrinsic_surface_velocity!(uₑ, vₑ, sim.ocean.model)
     gather_cells_to_polys!(fs.u_sfc, eg, vec(OC.interior(uₑ, :, :, 1)))
@@ -1028,17 +1042,15 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
 
     # Update only the part due to radiative fluxes. For the full update, the component due
     # to latent and sensible heat is missing and will be updated in update_turbulent_fluxes.
-    (; σ, C_to_K) = sim.ocean_properties
+    σ = sim.ocean_properties.σ
     ϵ = Interfacer.get_field(sim, Val(:emissivity)) # scalar
 
     OC.interior(sim.surface_forcing.shortwave, :, :, 1) .=
         .-(1 .- ice_concentration) .* remapped_SW_absorbed ./ (reference_density * heat_capacity)
+    θ = OC.interior(surface_temperature!(sim.remapping.scratch_field_oc3, sim), :, :, 1)
     rad_T_flux = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
     rad_T_flux .=
-        .-(1 .- ice_concentration) .* ϵ .* (
-            remapped_LW_d .-
-            σ .* (C_to_K .+ OC.interior(sim.ocean.model.tracers.T, :, :, Nz)) .^ 4
-        ) ./ (reference_density * heat_capacity)
+        .-(1 .- ice_concentration) .* ϵ .* (remapped_LW_d .- σ .* θ .^ 4) ./ (reference_density * heat_capacity)
     OC.interior(oc_flux_T, :, :, 1) .+= rad_T_flux
 
     # Remap precipitation fields onto scratch arrays; rename for clarity
@@ -1088,19 +1100,14 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     ρ_ref = FT(sim.ocean_properties.reference_density)
     c_p = FT(sim.ocean_properties.heat_capacity)
     σ = FT(sim.ocean_properties.σ)
-    C_to_K = FT(sim.ocean_properties.C_to_K)
     α_direct = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo))) # scalar
     α_diffuse = FT(Interfacer.get_field(sim, Val(:surface_diffuse_albedo))) # scalar
     ϵ = FT(Interfacer.get_field(sim, Val(:emissivity))) # scalar
 
     # `update_sim!` runs before `compute_surface_fluxes!` in a coupling step,
     # so the surface state gathered there is one step stale here: re-gather.
-    gather_cells_to_polys!(
-        fs.T_sfc,
-        eg,
-        vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
-    )
-    fs.T_sfc .+= C_to_K
+    θ = surface_temperature!(remapping.scratch_field_oc3, sim)
+    gather_cells_to_polys!(fs.T_sfc, eg, vec(OC.interior(θ, :, :, 1)))
     gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
     gather_nodes_to_polys!(fs.SW_d, eg, se_nodal_vec(csf.SW_d))
     SW_d_diffuse = fs.scratch2

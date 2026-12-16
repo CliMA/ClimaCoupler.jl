@@ -21,9 +21,10 @@ CLIMACOMMS_DEVICE=CUDA JULIA_NUM_PRECOMPILE_TASKS=1 \
 # 2. Check. Always run: a failed workload does not fail Pkg.precompile().
 julia --project=experiments/warmup experiments/warmup/check_warmup.jl
 
-# 3. Run, loading CMIPWarmup (and with it every image) first.
+# 3. Run. `use_warmup.jl` checks the images are usable in this process, then loads
+#    CMIPWarmup (and with it every image). Note the absence of `--check-bounds=yes`.
 CLIMACOMMS_DEVICE=CUDA julia --project=experiments/warmup \
-  -e 'using CMIPWarmup; include("experiments/CMIP/run_simulation.jl")' \
+  -e 'include("experiments/warmup/use_warmup.jl"); include("experiments/CMIP/run_simulation.jl")' \
   -- --config_file <your config>.yml
 ```
 
@@ -46,7 +47,22 @@ A run that compiles different code silently recompiles from scratch.
   julia --project=experiments/warmup -e 'using Pkg; Pkg.resolve()'
   ```
 
-`check_config_drift.jl` and `check_version_drift.jl` catch the first and last.
+* **Julia's cache flags.** Images are built with `check_bounds=0`, so a run passing
+  `--check-bounds=yes` rejects every one of them. Every CMIP job in
+  `.buildkite/pipeline.yml` passes it, so a command copied from there and repointed at
+  this environment gets a full rebuild. `-O0` is fine; only `--check-bounds` matters.
+* **Node class.** See "Where the images can run" below.
+
+`check_config_drift.jl` and `check_version_drift.jl` catch the first and third, at build
+time. They cannot catch the last two, which are properties of the consuming run rather
+than of anything on disk -- the flags come from its command line and the node from where
+it is scheduled.
+
+Step 3 covers all of them at once. `using CMIPWarmup` on an unusable image does not fail:
+Julia rebuilds, which re-runs every workload for ~95 min, and the run then proceeds
+normally, so the only symptom is a launch that was meant to be fast and wasn't.
+`use_warmup.jl` asks `Base.isprecompiled` first -- it loads nothing, costs no measurable
+time, and answers for this process -- and errors instead, naming what it would rebuild.
 
 ## Where the images can run
 

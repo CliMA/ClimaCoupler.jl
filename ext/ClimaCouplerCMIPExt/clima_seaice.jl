@@ -249,12 +249,11 @@ Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:snow_thickness}) =
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:internal_temperature}) =
     sim.ocean_ice_interface.temperature + sim.ice_properties.C_to_K
 
-# TODO better values for roughness
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:roughness_model}) = :constant
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:roughness_buoyancy}) =
-    eltype(sim.ice.model)(5.8e-5)
+    eltype(sim.ice.model)(5e-5)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:roughness_momentum}) =
-    eltype(sim.ice.model)(5.8e-5)
+    eltype(sim.ice.model)(5e-4)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:emissivity}) =
     eltype(sim.ice.model)(1)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_direct_albedo}) =

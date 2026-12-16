@@ -146,9 +146,10 @@ end
 
 Compute the heat flux at the sea ice-ocean interface using the three-equation formulation.
 
-Returns `(Q, Tᵦ, Sᵦ)` where:
+Returns `(Q, Tᵦ, Sᵦ, q)` where:
 - `Q > 0` means heat flux from ocean to ice (ocean cooling)
 - `Tᵦ, Sᵦ` are the interface temperature and salinity
+- `q` is the melt rate per unit ice area [kg m⁻² s⁻¹] (positive for melting)
 """
 @inline function compute_interface_heat_flux(
     flux::ThreeEquationHeatFlux,
@@ -186,7 +187,7 @@ Returns `(Q, Tᵦ, Sᵦ)` where:
     # Scale by ice concentration
     Qᵢₒ = ℰ * q * ℵ
 
-    return Qᵢₒ, T★, S★
+    return Qᵢₒ, T★, S★, q
 end
 
 @inline function conductive_flux_parameters(flux::ThreeEquationHeatFlux, ice_state, ℰ)
@@ -450,6 +451,7 @@ end
     𝒬ⁱⁿ = fluxes.interface_heat
     Jˢ = fluxes.salt
     Jʷ = fluxes.freshwater
+    Jᴴ = fluxes.freshwater_heat_content
     τˣ = fluxes.x_momentum
     τʸ = fluxes.y_momentum
     T★ = interface_temperature
@@ -520,7 +522,7 @@ end
     # Part 3: Interface heat flux
     # =============================================
     # Returns interfacial heat flux and interface T, S
-    𝒬ⁱᵒ, Tᵦ, Sᵦ = compute_interface_heat_flux(
+    𝒬ⁱᵒ, Tᵦ, Sᵦ, q = compute_interface_heat_flux(
         flux_formulation,
         ocean_surface_state,
         ice_state,
@@ -538,13 +540,14 @@ end
     # Part 4: Freshwater and salt fluxes
     # =============================================
     # Derived from the mass the sea-ice model actually exchanged with the ocean during its last step.
-    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ); the Sᴺ-weighted dilution from the
-    # freshwater volume Jʷ is applied in the coupler's ocean salinity flux.
+    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ). The ice melted at its base, ℵ q,
+    # enters at the interface temperature, and the rest of Jʷ at 0 °C.
     @inbounds begin
         Eᵢ = ice_ocean_mass_flux[i, j, 1]
         Eₛ = snow_ocean_mass_flux[i, j, 1]
         Jʷ[i, j, 1] = -(Eᵢ + Eₛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
+        Jᴴ[i, j, 1] = Tᵦ * ℵᵢ * q / ρᵒᶜ
     end
 end
 

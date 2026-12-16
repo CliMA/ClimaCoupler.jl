@@ -102,6 +102,7 @@ function add_ocean_diagnostics!(
     τy = ocean_sim.surface_forcing.v
     JT = ocean_sim.surface_forcing.T
     Js = ocean_sim.surface_forcing.S
+    Jʷ = ocean_sim.surface_forcing.η
 
     # Each computed field gets its own FieldStatus, seeded with the clock time so the status
     # holds the clock's time type
@@ -131,6 +132,7 @@ function add_ocean_diagnostics!(
         :meridional_wind_stress => τy,
         :surface_heat_flux => JT,
         :surface_salinity_flux => Js,
+        :surface_freshwater_flux => Jʷ,
     )
 
     schedule = diagnostic_schedule(mode, resolved_interval)

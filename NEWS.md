@@ -11,6 +11,12 @@ The compat entries require Oceananigans 0.120.
   - The ocean's bottom drag is semi-implicit. `ocean_simulation` builds only the configuration
     the coupler runs, and `OceananigansSimulation` keeps the fields the coupler writes to force
     the ocean in `surface_forcing`.
+  - Precipitation, evaporation, land runoff, and the melt and growth of sea ice change the
+    ocean's volume through its z-star free surface, instead of its salinity through a virtual
+    salt flux. The freshwater carries no salt. Precipitation, evaporation, and runoff exchange
+    water at the sea surface temperature, ice melted at its base enters at the ice–ocean
+    interface temperature, and other meltwater at 0 °C. The ocean supplies the heat that melts
+    the snow falling on open water.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

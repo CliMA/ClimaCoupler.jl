@@ -1,0 +1,38 @@
+# Atmosphere, land, sea ice, and ocean settings (except ocean_float_type: Float32) follow the cmip_progedmf_1m longrun
+# (config/longrun_configs/cmip_progedmf_1m.yml); only ocean_grid differs between the
+# scaling configs. Diagnostics, checkpoints, and the RMSE check are disabled to time the model alone.
+FLOAT_TYPE: "Float32"
+albedo_model: "CouplerAlbedo"
+atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
+checkpoint_dt: "350days"
+coupler_toml: ["toml/amip_progedmf_1m.toml"]
+dt_atmos: "120secs"
+dt_cloud_fraction: "1hours"
+dt_cpl: "120secs"
+dt_land: "120secs"
+dt_ocean: "600secs"
+dt_rad: "1hours"
+dt_seaice: "600secs"
+energy_check: false
+ice_model: "clima_seaice"
+insolation: "timevarying"
+land_model: "integrated"
+land_spun_up_ic: false
+mode_name: "cmip"
+ocean_diagnostic_interval: "never"
+ocean_float_type: "Float32"
+ocean_grid: "orca"
+ocean_model: "oceananigans"
+output_default_diagnostics: false
+seaice_diagnostic_interval: "never"
+start_date: "20100101"
+step_concurrently: true
+surface_setup: "PrescribedSurface"
+t_end: "30days"
+topo_smoothing: true
+topography: "Earth"
+use_coupler_diagnostics: false
+use_intersection_grid: true
+use_itime: true
+use_land_diagnostics: false
+walltime_debug: true

@@ -78,8 +78,8 @@ a `Dates.Period` is converted to seconds for Float64 clocks, or kept as-is for D
 
 !!! note
     `tauuo`, `tauvo`, `hfds`, and `wfo` here are the *combined* surface fluxes on the ocean (atmosphere + sea-ice contributions),
-    not the atmosphere-only contribution. Sensible/latent heat (`hfss`/`hfls`) are not stored as standalone fields in CMIP —
-    they are folded into `oc_flux_T` inside `update_turbulent_fluxes!` — and are therefore omitted.
+    not the atmosphere-only contribution, and `hfds` is split into the shortwave absorbed below the surface and the rest.
+    Sensible/latent heat (`hfss`/`hfls`) are not stored as standalone fields in CMIP — they are folded into `oc_flux_T` inside `update_turbulent_fluxes!` — and are therefore omitted.
 """
 function add_ocean_diagnostics!(
     ocean_sim::OceananigansSimulation;
@@ -103,6 +103,7 @@ function add_ocean_diagnostics!(
     JT = ocean_sim.surface_forcing.T
     Js = ocean_sim.surface_forcing.S
     Jʷ = ocean_sim.surface_forcing.η
+    Jˢʷ = ocean_sim.surface_forcing.shortwave
 
     # Each computed field gets its own FieldStatus, seeded with the clock time so the status
     # holds the clock's time type
@@ -133,6 +134,7 @@ function add_ocean_diagnostics!(
         :surface_heat_flux => JT,
         :surface_salinity_flux => Js,
         :surface_freshwater_flux => Jʷ,
+        :surface_shortwave_heat_flux => Jˢʷ,
     )
 
     schedule = diagnostic_schedule(mode, resolved_interval)

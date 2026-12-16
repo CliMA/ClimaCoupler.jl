@@ -17,6 +17,8 @@ The compat entries require Oceananigans 0.120.
     water at the sea surface temperature, ice melted at its base enters at the ice–ocean
     interface temperature, and other meltwater at 0 °C. The ocean supplies the heat that melts
     the snow falling on open water.
+  - The ocean absorbs the shortwave below its surface, in a red band that decays over 0.35 m
+    and a blue-green band that decays over 23 m, the clearest open-ocean water (Jerlov type I).
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

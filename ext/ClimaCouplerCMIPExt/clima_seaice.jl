@@ -258,13 +258,45 @@ Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:roughness_momentum}) =
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:emissivity}) =
     eltype(sim.ice.model)(1)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_direct_albedo}) =
-    eltype(sim.ice.model)(0.7)
+    sea_ice_albedo!(sim.remapping.scratch_field_oc3, sim)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_diffuse_albedo}) =
-    eltype(sim.ice.model)(0.7)
+    sea_ice_albedo!(sim.remapping.scratch_field_oc3, sim)
 
 top_thermodynamics(sim::ClimaSeaIceSimulation) =
     isnothing(sim.ice.model.snow_thermodynamics) ? sim.ice.model.ice_thermodynamics :
     sim.ice.model.snow_thermodynamics
+
+"""
+    sea_ice_albedo!(α, sim::ClimaSeaIceSimulation)
+
+Fill `α` with the broadband albedo of the sea-ice surface of the CCSM3 scheme (Briegleb et al.
+2004), and return it. Bare ice (0.54) and snow (0.83) darken by 0.075 and 0.10 as the surface
+warms through the last 1 °C below melting, ice thinner than 0.5 m blends into the ocean's 0.06,
+and snow thinner than 2 cm blends into the ice.
+"""
+function sea_ice_albedo!(α, sim::ClimaSeaIceSimulation)
+    model = sim.ice.model
+    grid = model.grid
+    arch = OC.Architectures.architecture(grid)
+    Tₛ = top_thermodynamics(sim).top_surface_temperature
+    hⁱ = model.ice_thickness
+    hˢ = model.snow_thickness
+    OC.Utils.launch!(arch, grid, :xy, _sea_ice_albedo!, α, hⁱ, hˢ, Tₛ)
+    return α
+end
+
+@kernel function _sea_ice_albedo!(α, hⁱ, hˢ, Tₛ)
+    i, j = @index(Global, NTuple)
+    FT = eltype(α)
+    @inbounds begin
+        fT = clamp(Tₛ[i, j, 1] + 1, 0, 1)
+        αi = FT(0.54) - FT(0.075) * fT
+        αs = FT(0.83) - FT(0.1) * fT
+        αi = FT(0.06) + (αi - FT(0.06)) * clamp(hⁱ[i, j, 1] / FT(0.5), 0, 1)
+        fs = clamp(hˢ[i, j, 1] / FT(0.02), 0, 1)
+        α[i, j, 1] = fs * αs + (1 - fs) * αi
+    end
+end
 
 # Surface temperature from last timestep (Celsius → Kelvin)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_temperature}) =
@@ -691,7 +723,8 @@ NVTX.@annotate function compute_ice_exchange_fluxes!(
     )
     σ = FT(sim.ice_properties.σ)
     ϵ = FT(Interfacer.get_field(sim, Val(:emissivity)))
-    α_albedo = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo)))
+    α = Interfacer.get_field(sim, Val(:surface_direct_albedo))
+    gather_cells_to_polys!(is.albedo, eg, vec(OC.interior(α, :, :, 1)))
     T_melt = C_to_K # melting temperature (freezing point of water)
 
     compute_ice_polygon_fluxes!(
@@ -701,7 +734,6 @@ NVTX.@annotate function compute_ice_exchange_fluxes!(
         config,
         σ,
         ϵ,
-        α_albedo,
         T_melt,
     )
 
@@ -850,7 +882,7 @@ function FieldExchanger.update_sim!(sim::ClimaSeaIceSimulation, csf)
         Interfacer.remap!(sim.remapping.scratch_field_oc2, csf.LW_d, sim.remapping) # longwave radiation
         remapped_LW_d = OC.interior(sim.remapping.scratch_field_oc2, :, :, 1)
 
-        α = Interfacer.get_field(sim, Val(:surface_direct_albedo)) # scalar
+        α = OC.interior(Interfacer.get_field(sim, Val(:surface_direct_albedo)), :, :, 1)
         ϵ = Interfacer.get_field(sim, Val(:emissivity)) # scalar
 
         ℵ = OC.interior(ice_concentration, :, :, 1)
@@ -889,7 +921,6 @@ NVTX.@annotate function push_exchange_radiation_to_ice!(sim::ClimaSeaIceSimulati
     fs = remapping.ice_flux_state.fluxes
     grid = sim.ice.model.grid
     FT = eltype(fs.T_sfc)
-    α = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo))) # scalar
     ϵ = FT(Interfacer.get_field(sim, Val(:emissivity))) # scalar
 
     gather_cells_to_polys!(
@@ -903,7 +934,10 @@ NVTX.@annotate function push_exchange_radiation_to_ice!(sim::ClimaSeaIceSimulati
     if si_flux_heat isa OC.Field
         gather_nodes_to_polys!(fs.SW_d, eg, se_nodal_vec(csf.SW_d))
         gather_nodes_to_polys!(fs.LW_d, eg, se_nodal_vec(csf.LW_d))
-        @. fs.scratch1 = fs.sic * (-(1 - α) * fs.SW_d - ϵ * fs.LW_d)
+        albedo = remapping.ice_flux_state.albedo
+        α = Interfacer.get_field(sim, Val(:surface_direct_albedo))
+        gather_cells_to_polys!(albedo, eg, vec(OC.interior(α, :, :, 1)))
+        @. fs.scratch1 = fs.sic * (-(1 - albedo) * fs.SW_d - ϵ * fs.LW_d)
         heat_cells = vec(OC.interior(remapping.scratch_field_oc1, :, :, 1))
         scatter_polys_to_cells!(heat_cells, eg, fs.scratch1)
         mirror_fold_partners!(heat_cells, grid)

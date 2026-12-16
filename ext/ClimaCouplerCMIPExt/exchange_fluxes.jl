@@ -90,13 +90,14 @@ ExchangeFluxState{FT}(arch, n_poly::Int) where {FT} =
 Per-polygon scratch for the sea-ice exchange-grid flux computation: the
 common [`ExchangeFluxState`](@ref) plus the ice-specific inputs of the
 skin-temperature flux balance (`R` — conductive resistance, `T_i` — ice
-internal/interface temperature [K]; the downwelling radiation comes from
+internal/interface temperature [K], `albedo`; the downwelling radiation comes from
 `fluxes`) and the diagnosed surface temperature output `T_sfc_new` [K].
 """
 struct IceExchangeState{FT, VF <: AbstractVector{FT}}
     fluxes::ExchangeFluxState{FT, VF}
     R::VF
     T_i::VF
+    albedo::VF
     T_sfc_new::VF
 end
 
@@ -324,7 +325,7 @@ end
 
 @inline _kernel_state(is::IceExchangeState) = merge(
     _kernel_state(is.fluxes),
-    (; is.R, is.T_i, is.fluxes.SW_d, is.fluxes.LW_d, is.T_sfc_new),
+    (; is.R, is.T_i, is.albedo, is.fluxes.SW_d, is.fluxes.LW_d, is.T_sfc_new),
 )
 
 # SurfaceFluxes evaluation with skin-temperature diagnosis for one sea-ice
@@ -415,7 +416,6 @@ end
     config,
     σ,
     ϵ,
-    α_albedo,
     T_melt,
 )
     @inbounds out = _polygon_ice_fluxes(
@@ -424,7 +424,7 @@ end
         config,
         σ,
         ϵ,
-        α_albedo,
+        vecs.albedo[k],
         T_melt,
         vecs.T_atmos[k],
         vecs.q_tot[k],
@@ -453,7 +453,6 @@ end
     config,
     σ,
     ϵ,
-    α_albedo,
     T_melt,
 )
     k = @index(Global)
@@ -465,14 +464,13 @@ end
         config,
         σ,
         ϵ,
-        α_albedo,
         T_melt,
     )
 end
 
 """
     compute_ice_polygon_fluxes!(is::IceExchangeState, surface_fluxes_params,
-                                thermo_params, config, σ, ϵ, α_albedo, T_melt)
+                                thermo_params, config, σ, ϵ, T_melt)
 
 Run the SurfaceFluxes evaluation with skin-temperature diagnosis for every
 exchange-grid polygon with ice (`sic > 0`), storing the flux outputs, the
@@ -486,7 +484,6 @@ NVTX.@annotate function compute_ice_polygon_fluxes!(
     config,
     σ,
     ϵ,
-    α_albedo,
     T_melt,
 )
     backend = KernelAbstractions.get_backend(is.fluxes.F_sh)
@@ -500,7 +497,6 @@ NVTX.@annotate function compute_ice_polygon_fluxes!(
         config,
         σ,
         ϵ,
-        α_albedo,
         T_melt,
     )
     is.fluxes.n_acc[] += 1

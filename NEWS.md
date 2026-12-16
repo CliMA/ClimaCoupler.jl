@@ -40,6 +40,8 @@ The compat entries require Oceananigans 0.120.
     coastlines (no slip, replacing the side drag), and the EVP solver takes 150 substeps.
   - Ice and snow conduct heat as four uniformly distributed thickness categories, in the ice
     thermodynamics and in the skin-temperature balance.
+  - The sea-ice albedo follows CCSM3: it depends on the ice and snow thickness and darkens as the
+    surface nears melting.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

@@ -90,12 +90,15 @@ function horizontal_ocean_grid(
 end
 
 """
-    ocean_simulation(arch, ocean_grid; simple_ocean, closure, clock, stop_time, depth, kwargs...)
+    ocean_simulation(arch, ocean_grid; simple_ocean, clock, stop_time, depth, Nz, kwargs...)
 
 Build an Oceananigans `Simulation` on either the standard one-degree tripolar grid
 or the NEMO eORCA1 mesh (`orca`).
 
 Only the grid depends on `ocean_grid`; every other aspect of the simulation is shared.
+With `simple_ocean`, or `Nz` of 10 or fewer, the ocean has `Nz` exponentially spaced levels and
+`simplified_ocean_closure`. Otherwise it follows ClimaOcean's `OneDegree` OMIP configuration: 100 levels
+(1.5 m at the surface, at most 100 m), `default_one_degree_closure`, and 300 barotropic substeps.
 
 `depth` defaults to 5500 m, matching the EN4 vertical extent.
 """
@@ -103,27 +106,39 @@ function ocean_simulation(
     arch,
     ocean_grid::Symbol;
     simple_ocean,
-    closure,
     clock,
     stop_time,
     depth = 5500,
     Nz = 60,
     momentum_advection = OC.WENOVectorInvariant(
         order = 5,
-        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.4),
+        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 1),
     ),
     tracer_advection = OC.WENO(
         order = 7,
-        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.4),
+        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 1),
     ),
     kwargs...,
 )
-    substeps = simple_ocean ? 70 : 150
-
+    if simple_ocean || Nz <= 10
+        closure = simplified_ocean_closure()
+        z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = true)
+        substeps = simple_ocean ? 70 : 150
+    else
+        closure = default_one_degree_closure()
+        reference_z = OC.ReferenceToStretchedDiscretization(;
+            extent = depth,
+            constant_spacing = 1.5,
+            constant_spacing_extent = 1.5,
+            maximum_spacing = 100,
+            stretching = OC.LinearStretching(0.0749),
+            rounding_digits = 4,
+        )
+        Nz = length(reference_z)
+        z = OC.Grids.MutableVerticalDiscretization(reference_z)
+        substeps = 300
+    end
     active_cells_map = !simple_ocean
-    zstar = true
-
-    z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = zstar)
     grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz, active_cells_map)
 
     free_surface = OC.SplitExplicitFreeSurface(grid; substeps)
@@ -157,7 +172,8 @@ dispatch in coupling.
 - `simple_ocean`: Whether to use a simple ocean model setup (default: `false`)
 - `ocean_grid`: Horizontal grid for Oceananigans (`:one_deg_tripolar` or `:orca`, default: `:one_deg_tripolar`)
 - `depth`: Maximum ocean depth in metres (default: 5500 m for EN4 compatibility)
-- `Nz`: Number of vertical levels (default: 60); 10 or fewer use `simplified_ocean_closure`
+- `Nz`: Number of vertical levels of the simplified ocean (default: 60); with neither `simple_ocean`
+  nor 10 or fewer levels, the ocean has OMIP's 100 levels instead
 - `dt`: Time step (default: `1800.0` seconds, or 30 minutes)
 - `comms_ctx`: Communication context (default: `ClimaComms.context()`)
 - `FT_ocean`: Float type for the ocean simulation (default: `Float64`)
@@ -201,8 +217,6 @@ function OceananigansSimulation(
 
     # Create ocean simulation
     simple_ocean && @info "Using simpler ocean setup; to be used for software testing only."
-    closure =
-        simple_ocean || Nz <= 10 ? simplified_ocean_closure() : default_one_degree_closure()
 
     if tspan[1] isa ITime
         # create a model clock that uses DateTime, for compatibility with ITime.
@@ -233,7 +247,6 @@ function OceananigansSimulation(
         clock,
         stop_time,
         simple_ocean,
-        closure,
         depth,
         Nz,
         Δt = float(dt),
@@ -614,7 +627,7 @@ Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_model}) = :co
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:coare3_roughness_params}) =
     Ref(sim.ocean_properties.coare3_roughness_params)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:emissivity}) =
-    eltype(sim.ocean.model)(0.97)
+    eltype(sim.ocean.model)(1)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_direct_albedo}) =
     eltype(sim.ocean.model)(0.06)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_diffuse_albedo}) =

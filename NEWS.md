@@ -26,6 +26,8 @@ The compat entries require Oceananigans 0.120.
     coefficient of 0.0057 and a friction velocity from the ice–ocean stress. Frazil forms at
     the depth-dependent freezing point, and the ice–ocean drag on the ocean is semi-implicit.
   - The atmosphere–ocean fluxes use the wind relative to the ocean's surface current.
+  - The atmosphere sees the potential temperature of the ocean's top cells as the sea surface
+    temperature, converted from the ocean's conservative temperature.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

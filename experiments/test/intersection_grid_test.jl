@@ -937,9 +937,10 @@ end
     # Only the tracers, the grid and `eltype` are read, so a full
     # `HydrostaticFreeSurfaceModel` is unnecessary.
     surface_field() = OC.Field{OC.Center, OC.Center, Nothing}(grid)
-    model = FakeOceanModel(grid, (; T = OC.CenterField(grid)))
-    T_sfc = FT(12) # [°C]
+    model = FakeOceanModel(grid, (; T = OC.CenterField(grid), S = OC.CenterField(grid)))
+    T_sfc, S_sfc = FT(12), FT(35) # [°C], [g/kg]
     OC.set!(model.tracers.T, T_sfc)
+    OC.set!(model.tracers.S, S_sfc)
 
     ocean_properties = (;
         reference_density = FT(1020),
@@ -995,8 +996,9 @@ end
     ϵ = FT(0.97)  # `Val(:emissivity)`
     SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
     expected_shortwave = -SW_absorbed / (reference_density * heat_capacity)
+    θ_sfc = CMIPExt.θ_from_Θ(S_sfc, T_sfc) + C_to_K
     expected_T =
-        (-ϵ * (LW_d - σ * (T_sfc + C_to_K)^4) - latent_heat_of_fusion * P_snow) /
+        (-ϵ * (LW_d - σ * θ_sfc^4) - latent_heat_of_fusion * P_snow) /
         (reference_density * heat_capacity)
     expected_η = -(P_liq + P_snow + F_runoff) / reference_density
 

@@ -10,6 +10,7 @@ import Oceananigans.OrthogonalSphericalShellGrids: north_fold_boundary_condition
 
 const TEOS10EquationOfState =
     OC.BuoyancyFormulations.SeawaterPolynomials.TEOS10.TEOS10EquationOfState
+const θ_from_Θ = OC.BuoyancyFormulations.SeawaterPolynomials.TEOS10.θ_from_Θ
 
 @inline default_planet_rotation_rate() = OC.defaults.planet_rotation_rate
 

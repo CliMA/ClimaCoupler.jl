@@ -326,7 +326,7 @@ Strip an `ImmersedBoundaryGrid` wrapper if present; `ConservativeRegridding`
 operates on the underlying lat/lon (or tripolar / orthogonal-shell) grid and
 is unaware of the immersed mask. Raw grids pass through unchanged so that
 `construct_remapper` is callable for any grid type accepted by the
-`Interfacer.remap` method dispatch in `climaocean_helpers.jl`.
+`Interfacer.remap` method dispatch in `oceananigans_helpers.jl`.
 """
 underlying_grid(grid::OC.ImmersedBoundaryGrid) = grid.underlying_grid
 underlying_grid(grid) = grid
@@ -344,7 +344,7 @@ grid and a ClimaCore boundary space, plus remapping scratch space:
 * `remapper_cc_to_oc` — SE → FV polygon-intersection cell averages
   (`se_to_fv_principled`); mean-preserving, preserves constants exactly.
 
-The `Interfacer.remap!` methods in `climaocean_helpers.jl` accept
+The `Interfacer.remap!` methods in `oceananigans_helpers.jl` accept
 `CC.Fields.Field` directly as source or destination; for low-level use, call
 `CR.regrid!(dst, remapper, src)`.
 

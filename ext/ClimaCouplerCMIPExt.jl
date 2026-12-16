@@ -52,10 +52,10 @@ include("ClimaCouplerCMIPExt/exchange_fluxes.jl")
 include("ClimaCouplerCMIPExt/ocean_data_artifacts.jl")
 include("ClimaCouplerCMIPExt/orca_grid.jl")
 
-# Include the model files first so their types are available to climaocean_helpers.jl
+# Include the model files first so their types are available to oceananigans_helpers.jl
 include("ClimaCouplerCMIPExt/oceananigans.jl")
 include("ClimaCouplerCMIPExt/clima_seaice.jl")
-include("ClimaCouplerCMIPExt/climaocean_helpers.jl")
+include("ClimaCouplerCMIPExt/oceananigans_helpers.jl")
 
 # Include skin temperature utilities
 include("ClimaCouplerCMIPExt/skin_temperature.jl")

@@ -613,10 +613,6 @@ Interfacer.get_field(sim::OceananigansSimulation, ::Val{:area_fraction}) = sim.a
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_model}) = :coare3
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:coare3_roughness_params}) =
     Ref(sim.ocean_properties.coare3_roughness_params)
-Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_buoyancy}) =
-    eltype(sim.ocean.model)(5.8e-5)
-Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_momentum}) =
-    eltype(sim.ocean.model)(5.8e-5)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:emissivity}) =
     eltype(sim.ocean.model)(0.97)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_direct_albedo}) =

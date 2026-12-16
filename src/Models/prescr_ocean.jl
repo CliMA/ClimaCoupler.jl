@@ -18,12 +18,8 @@ import ..Checkpointer, ..FieldExchanger, ..Interfacer, ..TimeManager
 Sea surface temperature (SST) is prescribed and read in directly from a file
 at each timestep.
 
-Ocean roughness follows the https://github.com/NOAA-GFDL/ice_param/blob/main/ocean_rough.F90#L47.
-
 The cache is expected to contain the following variables:
 - `T_sfc` (surface temperature [K])
-- `z0m` (roughness length for momentum [m])
-- `z0b` (roughness length for tracers [m])
 - `α_direct` (direct albedo)
 - `α_diffuse` (diffuse albedo)
 - `u_int`, `v_int` (the surface wind)
@@ -71,8 +67,6 @@ and reading in prescribed SST data.
 - `comms_ctx`: Communication context
 
 # Optional keyword arguments
-- `z0m`: Momentum roughness length (default: `FT(5.8e-5)`)
-- `z0b`: Buoyancy roughness length (default: `FT(5.8e-5)`)
 - `beta`: Beta parameter (default: `FT(1)`)
 - `α_direct_val`: Direct albedo value (default: `FT(0.06)`)
 - `α_diffuse_val`: Diffuse albedo value (default: `FT(0.06)`)
@@ -90,8 +84,6 @@ function PrescribedOceanSimulation(
     coupled_param_dict,
     thermo_params,
     comms_ctx,
-    z0m = FT(5.8e-5),
-    z0b = FT(5.8e-5),
     α_direct_val = FT(0.06),
     α_diffuse_val = FT(0.06),
     sst_path::Union{Nothing, String} = nothing,
@@ -146,8 +138,6 @@ function PrescribedOceanSimulation(
     # Create the cache
     cache = (;
         T_sfc = SST_init,
-        z0m = z0m,
-        z0b = z0b,
         α_direct = ones(boundary_space) .* α_direct_val,
         α_diffuse = ones(boundary_space) .* α_diffuse_val,
         u_int = zeros(boundary_space),

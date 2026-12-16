@@ -286,7 +286,7 @@ function argparse_settings()
         arg_type = String
         default = "Float64"
         "--ocean_vertical_levels"
-        help = "Number of vertical levels of the Oceananigans ocean model. [`60` (default)]"
+        help = "Number of vertical levels of the simplified Oceananigans ocean (`simple_ocean`, or 10 or fewer levels); otherwise the ocean has the 100 levels of the OMIP configuration. [`60` (default)]"
         arg_type = Int
         default = 60
         "--use_intersection_grid"

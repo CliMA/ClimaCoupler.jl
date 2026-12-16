@@ -30,6 +30,11 @@ The compat entries require Oceananigans 0.120.
     temperature, converted from the ocean's conservative temperature.
   - The ocean models drop their fixed roughness lengths, which COARE3 never read:
     `PrescribedOceanSimulation` and `OceanSlabParameters` no longer take `z0m` and `z0b`.
+  - The ocean has OMIP's 100 levels (1.5 m at the surface), CATKE with diffusivities capped at
+    3 m² s⁻¹, constant background diffusivity and viscosity of 1e-5 and 3e-5 m² s⁻¹, a Redi
+    diffusivity of 800 m² s⁻¹, a 50-day biharmonic timescale, implicit vertical advection above a
+    CFL of 1, 300 barotropic substeps, and an emissivity of 1. `ocean_vertical_levels` applies
+    only to the simplified ocean.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

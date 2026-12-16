@@ -993,7 +993,7 @@ end
         ocean_properties
     α_direct = FT(0.06) # `Val(:surface_direct_albedo)`
     α_diffuse = FT(0.06) # `Val(:surface_diffuse_albedo)`
-    ϵ = FT(0.97)  # `Val(:emissivity)`
+    ϵ = FT(1)  # `Val(:emissivity)`
     SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
     expected_shortwave = -SW_absorbed / (reference_density * heat_capacity)
     θ_sfc = CMIPExt.θ_from_Θ(S_sfc, T_sfc) + C_to_K

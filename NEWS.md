@@ -38,6 +38,8 @@ The compat entries require Oceananigans 0.120.
   - The sea ice–ocean drag coefficient is 5.5e-3, with the ocean velocity averaged over the top 6 m,
     the ice is held by landfast basal stress over shallow bathymetry, its velocity vanishes on
     coastlines (no slip, replacing the side drag), and the EVP solver takes 150 substeps.
+  - Ice and snow conduct heat as four uniformly distributed thickness categories, in the ice
+    thermodynamics and in the skin-temperature balance.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

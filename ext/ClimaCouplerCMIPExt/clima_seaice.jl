@@ -1,6 +1,7 @@
 using ClimaSeaIce.SeaIceThermodynamics.HeatBoundaryConditions:
     IceWaterThermalEquilibrium, PrescribedTemperature, get_tracer
 import ClimaComms
+import ClimaSeaIce.SeaIceThermodynamics: thermal_resistance
 import NVTX
 import SurfaceFluxes as SF
 import SurfaceFluxes.Parameters as SFP
@@ -310,21 +311,19 @@ function _compute_ice_boundary_fluxes!(
     # Sea ice parameters for `update_T_sfc_cb` (load into boundary-space scratch Fields first
     # to avoid GPU scalar indexing when building the closure)
 
-    # Conductive resistance of the column R = h_ice/k_ice + h_snow/k_snow [m² K W⁻¹].
-    # Snow and ice add in series; with no snow layer (or h_snow = 0) this reduces to h_ice/k_ice.
-    ice_heat_flux = sim.ice.model.ice_thermodynamics.internal_heat_flux
-    k_ice =
-        hasfield(typeof(ice_heat_flux), :conductivity) ? FT(ice_heat_flux.conductivity) :
-        convert(FT, 2) # default conductivity [W m⁻¹ K⁻¹]
+    # Conductive resistance of the ice and snow column, in series [m² K W⁻¹]
+    ice_conductive_flux = Ref(sim.ice.model.ice_thermodynamics.internal_heat_flux)
     Interfacer.get_field!(csf.scalar_temp1, sim, Val(:ice_thickness))
     R = csf.scalar_temp1
     snow_thermo = sim.ice.model.snow_thermodynamics
     if isnothing(snow_thermo)
-        R .= R ./ k_ice
+        R .= thermal_resistance.(ice_conductive_flux, R)
     else
-        k_snow = FT(snow_thermo.internal_heat_flux.conductivity)
+        snow_conductive_flux = Ref(snow_thermo.internal_heat_flux)
         Interfacer.get_field!(csf.scalar_temp2, sim, Val(:snow_thickness))
-        R .= R ./ k_ice .+ csf.scalar_temp2 ./ k_snow
+        R .=
+            thermal_resistance.(ice_conductive_flux, R) .+
+            thermal_resistance.(snow_conductive_flux, csf.scalar_temp2)
     end
 
     Interfacer.get_field!(csf.scalar_temp2, sim, Val(:internal_temperature))
@@ -645,30 +644,28 @@ NVTX.@annotate function compute_ice_exchange_fluxes!(
     gather_nodes_to_polys!(fs.SW_d, eg, se_nodal_vec(csf.SW_d))
     gather_nodes_to_polys!(fs.LW_d, eg, se_nodal_vec(csf.LW_d))
 
-    # Ice state from the owning cells. Conductive resistance
-    # R = h_ice/k_ice + h_snow/k_snow (series; reduces to h_ice/k_ice with no
-    # snow layer).
+    # Ice state from the owning cells, and the conductive resistance of the ice and snow
+    # column, in series.
     gather_cells_to_polys!(
         fs.sic,
         eg,
         vec(OC.interior(sim.ice.model.ice_concentration, :, :, 1)),
     )
     gather_cells_to_polys!(is.R, eg, vec(OC.interior(sim.ice.model.ice_thickness, :, :, 1)))
-    ice_heat_flux = sim.ice.model.ice_thermodynamics.internal_heat_flux
-    k_ice =
-        hasfield(typeof(ice_heat_flux), :conductivity) ? FT(ice_heat_flux.conductivity) :
-        convert(FT, 2) # default conductivity [W m⁻¹ K⁻¹]
+    ice_conductive_flux = Ref(sim.ice.model.ice_thermodynamics.internal_heat_flux)
     snow_thermo = sim.ice.model.snow_thermodynamics
     if isnothing(snow_thermo)
-        is.R ./= k_ice
+        is.R .= thermal_resistance.(ice_conductive_flux, is.R)
     else
-        k_snow = FT(snow_thermo.internal_heat_flux.conductivity)
+        snow_conductive_flux = Ref(snow_thermo.internal_heat_flux)
         gather_cells_to_polys!(
             fs.scratch1,
             eg,
             vec(OC.interior(sim.ice.model.snow_thickness, :, :, 1)),
         )
-        @. is.R = is.R / k_ice + fs.scratch1 / k_snow
+        is.R .=
+            thermal_resistance.(ice_conductive_flux, is.R) .+
+            thermal_resistance.(snow_conductive_flux, fs.scratch1)
     end
     gather_cells_to_polys!(
         is.T_i,

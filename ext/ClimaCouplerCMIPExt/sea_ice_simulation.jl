@@ -9,7 +9,7 @@ import Oceananigans.Units: minutes
 ocean_reference_density(ocean::OC.Simulation, FT) =
     convert(FT, ocean.model.buoyancy.formulation.equation_of_state.reference_density)
 
-function default_snow_thermodynamics(grid)
+function default_snow_thermodynamics(grid; itd_shape = nothing)
     FT = eltype(grid)
     snow_conductivity = FT(0.31)
     snow_surface_temperature = OC.Field{OC.Center, OC.Center, Nothing}(grid)
@@ -17,6 +17,7 @@ function default_snow_thermodynamics(grid)
     return CSI.snow_slab_thermodynamics(
         grid;
         conductivity = snow_conductivity,
+        itd_shape,
         top_heat_boundary_condition,
     )
 end
@@ -59,8 +60,9 @@ end
                                                             heat_capacity=ice_heat_capacity,
                                                             density=sea_ice_density),
                        conductivity = 2, # W m⁻¹ K⁻¹
-                       internal_heat_flux = ConductiveFlux(eltype(grid); conductivity),
-                       snow_thermodynamics = default_snow_thermodynamics(grid))
+                       itd_shape = UniformThicknessDistribution(eltype(grid); categories = 4),
+                       internal_heat_flux = ConductiveFlux(eltype(grid); conductivity, itd_shape),
+                       snow_thermodynamics = default_snow_thermodynamics(grid; itd_shape))
 
 Construct a sea ice simulation with the given grid and optional ocean simulation.
 The sea ice model is configured with a slab thermodynamics, Elasto-Visco-Plastic rheology,
@@ -99,6 +101,7 @@ Keyword Arguments
 - `phase_transitions`: phase transition properties for the sea ice (default is a `PhaseTransitions`
                        with specified heat capacity and density)
 - `conductivity`: thermal conductivity for the internal heat flux (W m⁻¹ K⁻¹)
+- `itd_shape`: sub-grid thickness distribution of the ice and snow conduction
 - `internal_heat_flux`: internal heat flux formulation for the sea ice (default is a
                         `ConductiveFlux` with specified conductivity)
 - `snow_thermodynamics`: thermodynamics for the snow layer (default is a slab thermodynamics with
@@ -127,8 +130,9 @@ function sea_ice_simulation(
         density = sea_ice_density,
     ),
     conductivity = 2, # W m⁻¹ K⁻¹
-    internal_heat_flux = ConductiveFlux(eltype(grid); conductivity),
-    snow_thermodynamics = default_snow_thermodynamics(grid),
+    itd_shape = CSI.UniformThicknessDistribution(eltype(grid); categories = 4),
+    internal_heat_flux = ConductiveFlux(eltype(grid); conductivity, itd_shape),
+    snow_thermodynamics = default_snow_thermodynamics(grid; itd_shape),
 )
 
     # Build consistent boundary conditions for the ice model:

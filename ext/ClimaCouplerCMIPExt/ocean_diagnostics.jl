@@ -98,10 +98,10 @@ function add_ocean_diagnostics!(
     u, v, w = ocean.model.velocities
     η = ocean.model.free_surface.displacement
 
-    τx = surface_flux(u)
-    τy = surface_flux(v)
-    JT = surface_flux(T)
-    Js = surface_flux(S)
+    τx = ocean_sim.surface_forcing.u
+    τy = ocean_sim.surface_forcing.v
+    JT = ocean_sim.surface_forcing.T
+    Js = ocean_sim.surface_forcing.S
 
     # Each computed field gets its own FieldStatus, seeded with the clock time so the status
     # holds the clock's time type

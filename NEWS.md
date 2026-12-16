@@ -36,6 +36,16 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
     the extra one at the end. Observations generated before this change have to be generated
     again.
 
+#### The CMIP ocean and sea ice follow the OMIP setup
+The Oceananigans ocean and ClimaSeaIce follow the OMIP setup of ClimaOcean (`OneDegree`) and
+NumericalEarth, with COARE3 atmosphere–ocean fluxes in place of OMIP's Large & Yeager fluxes.
+The compat entries require Oceananigans 0.120.
+  - The ocean's bottom drag is semi-implicit. `ocean_simulation` builds only the configuration
+    the coupler runs, and `OceananigansSimulation` keeps the fields the coupler writes to force
+    the ocean in `surface_forcing`.
+  - **Breaking:** CMIP checkpoints written before this change cannot be restored with
+    `restart_cache = true`.
+
 v0.4.0
 -------
 

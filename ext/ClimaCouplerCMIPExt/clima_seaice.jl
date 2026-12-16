@@ -972,8 +972,8 @@ function FluxCalculator.ocean_seaice_fluxes!(
     cₒ = ocean_sim.ocean_properties.heat_capacity
 
     # Compute fluxes for u, v, T, and S from momentum, heat, and freshwater fluxes
-    oc_flux_u = surface_flux(ocean_sim.ocean.model.velocities.u)
-    oc_flux_v = surface_flux(ocean_sim.ocean.model.velocities.v)
+    oc_flux_u = ocean_sim.surface_forcing.u
+    oc_flux_v = ocean_sim.surface_forcing.v
 
     ρτxio = ice_sim.ocean_ice_interface.fluxes.x_momentum # sea_ice - ocean zonal momentum flux
     ρτyio = ice_sim.ocean_ice_interface.fluxes.y_momentum # sea_ice - ocean meridional momentum flux
@@ -996,12 +996,12 @@ function FluxCalculator.ocean_seaice_fluxes!(
 
     # The heat and salt fluxes already include the SIC masking, so we don't need to
     # multiply by SIC here.
-    oc_flux_T = surface_flux(ocean_sim.ocean.model.tracers.T)
+    oc_flux_T = ocean_sim.surface_forcing.T
     heat_flux = OC.interior(ocean_sim.remapping.scratch_field_oc1, :, :, 1)
     heat_flux .= OC.interior(Qi, :, :, 1) .* ρₒ⁻¹ ./ cₒ
     OC.interior(oc_flux_T, :, :, 1) .+= heat_flux
 
-    oc_flux_S = surface_flux(ocean_sim.ocean.model.tracers.S)
+    oc_flux_S = ocean_sim.surface_forcing.S
     surface_salinity = OC.interior(ocean_sim.ocean.model.tracers.S, :, :, grid.Nz)
     Jˢ = OC.interior(ice_sim.ocean_ice_interface.fluxes.salt, :, :, 1)
     Jʷ = OC.interior(ice_sim.ocean_ice_interface.fluxes.freshwater, :, :, 1)

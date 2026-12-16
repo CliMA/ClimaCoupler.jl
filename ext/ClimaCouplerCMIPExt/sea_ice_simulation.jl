@@ -2,6 +2,9 @@ import ClimaSeaIce: default_sea_ice_boundary_conditions
 import ClimaSeaIce.SeaIceThermodynamics: ConductiveFlux, IceWaterThermalEquilibrium
 import ClimaSeaIce.SeaIceDynamics: maybe_extended_grid
 import Oceananigans.BoundaryConditions: Zipper
+import Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind
+import Oceananigans.TimeSteppers: Clock
+import Oceananigans.Units: minutes
 
 ocean_reference_density(ocean::OC.Simulation, FT) =
     convert(FT, ocean.model.buoyancy.formulation.equation_of_state.reference_density)

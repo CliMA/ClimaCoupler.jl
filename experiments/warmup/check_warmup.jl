@@ -42,6 +42,22 @@ function image_path(pkg)
 end
 
 """
+    report_fields(path)
+
+Parse a `workload_report.txt` into a `key => value` dict. Missing file yields an empty
+dict, which the caller reports as a failure.
+"""
+function report_fields(path)
+    fields = Dict{String, String}()
+    isfile(path) || return fields
+    for line in eachline(path)
+        parts = split(line, " = "; limit = 2)
+        length(parts) == 2 && (fields[strip(parts[1])] = strip(parts[2]))
+    end
+    return fields
+end
+
+"""
     is_usable(pkg)
 
 Whether Julia would load `pkg` from its image instead of recompiling it.
@@ -61,14 +77,21 @@ function is_usable(pkg)
 end
 
 failures = String[]
-println(rpad("package", 24), rpad("image", 12), rpad("fresh", 8), "workload")
-println("-"^72)
+println(
+    rpad("package", 24),
+    rpad("image", 12),
+    rpad("fresh", 8),
+    rpad("device", 12),
+    "workload",
+)
+println("-"^80)
 for pkg in PACKAGES
     so = image_path(pkg)
-    report = joinpath(@__DIR__, pkg, "workload_report.txt")
-    status = isfile(report) ? strip(first(eachline(report))) : "(no report)"
+    fields = report_fields(joinpath(@__DIR__, pkg, "workload_report.txt"))
+    status = get(fields, "status", "(no report)")
+    device = get(fields, "device", "(no report)")
     if so === nothing
-        println(rpad(pkg, 24), rpad("MISSING", 12), rpad("-", 8), status)
+        println(rpad(pkg, 24), rpad("MISSING", 12), rpad("-", 8), rpad(device, 12), status)
         push!(failures, "$pkg: no image (did the link fail? check for `out of range`)")
         continue
     end
@@ -81,6 +104,7 @@ for pkg in PACKAGES
         rpad(pkg, 24),
         rpad("$(Int(mib)) MiB", 12),
         rpad(fresh ? "yes" : "STALE", 8),
+        rpad(device, 12),
         status,
     )
     fresh || push!(failures, "$pkg: Julia would recompile this -- the link likely failed")
@@ -89,8 +113,17 @@ for pkg in PACKAGES
         "$pkg: image is $(Int(mib)) MiB, under the $(floor_mib) MiB floor -- the workload " *
         "ran but cached little or nothing (check PrecompileTools >= 1.3)",
     )
-    occursin("status = ok", status) ||
-        push!(failures, "$pkg: workload did not succeed -- $status")
+    status == "ok" || push!(failures, "$pkg: workload did not succeed -- status = $status")
+    # A CPU build is the quietest way to get useless images: every check above passes,
+    # the images are a plausible size, and a production run on a GPU then recompiles
+    # everything. `Pkg.add` or an `instantiate` that precompiles without
+    # `CLIMACOMMS_DEVICE=CUDA` reaches here, so test the device the workload actually ran
+    # on rather than trusting the caller to have set it.
+    device == "CUDA" || push!(
+        failures,
+        "$pkg: workload ran on device = $device, not CUDA -- the image holds CPU code " *
+        "and a GPU run would recompile it all (rebuild with CLIMACOMMS_DEVICE=CUDA)",
+    )
 end
 
 println()

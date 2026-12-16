@@ -41,7 +41,7 @@ env:
   # `ClimaCouplerCMIPExt` then fails to precompile with "Method overwriting is not
   # permitted". Adding ClimaAtmos from git forces a re-resolve, which would otherwise
   # pull it in.
-  UPSTREAM_PACKAGES: "ClimaAtmos#eb1cb4b7641dd1fbfe87e7c6a547f6184045cc67 ConservativeRegridding@0.2.23"
+  UPSTREAM_PACKAGES: "ClimaAtmos#3b6ccf7bb133cf6f0f1844d2fdee70edb32b0498 ConservativeRegridding@0.2.23"
 
 steps:
   - label: "TTFS CMIP: without warmup (baseline)"

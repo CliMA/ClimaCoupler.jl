@@ -48,6 +48,64 @@ A run that compiles different code silently recompiles from scratch.
 
 `check_config_drift.jl` and `check_version_drift.jl` catch the first and last.
 
+## Where the images can run
+
+An image set is built for one class of node and cannot move to another. Both halves of
+the generated code are pinned to the hardware:
+
+* **CPU.** `JULIA_CPU_TARGET` defaults to `native`, so an image carries the build host's
+  instruction set.
+* **GPU.** CUDA.jl assembles cubin rather than a fat binary with forward-compatible PTX,
+  and `cubin_compatible` requires the same compute-capability major. One set covers a
+  whole generation (all of Ampere, say) and nothing beyond it.
+
+**Julia does not check this.** The CPU target is not part of the package-image cache
+path, so two targets collide on one filename in a shared depot: the second build is a
+silent no-op, and `Base.isprecompiled` then reports the surviving image as usable. That
+is why `check_warmup.jl` cannot catch a wrong-node image, and why the depot has to be
+keyed instead.
+
+`depot_key.sh` prints the key -- compute-capability major and `Sys.CPU_NAME`, the two
+things the images are actually built at:
+
+```bash
+$ experiments/warmup/depot_key.sh
+sm8-znver3
+```
+
+### Build once, run many
+
+Where launches outnumber rebuilds -- CI suites, calibration ensembles, a production
+campaign pinned to a release -- build one set per node class into a shared depot and
+point runs at it:
+
+```bash
+export CLIMA_WARMUP_DEPOT_ROOT=/your/site/warmup-depots   # site policy, not set here
+depot="$CLIMA_WARMUP_DEPOT_ROOT/$(experiments/warmup/depot_key.sh)"
+
+# Append, do not prepend. Julia searches every depot for a usable cache but writes new
+# ones to DEPOT_PATH[1], so the shared depot can stay read-only and anything stale or
+# missing rebuilds into the caller's own depot instead of failing.
+export JULIA_DEPOT_PATH="${JULIA_DEPOT_PATH:-$HOME/.julia}:$depot"
+```
+
+Only the node class needs to be in the key. Everything else that invalidates an image --
+source edits, config drift, package versions -- Julia already tracks through
+`include_dependency`, so a stale set is detected and recompiled rather than used.
+
+One constraint decides whether a shared depot is reachable at all: **the cache path
+includes the active project path**, so the same package built from two checkouts lands in
+two separate caches. Buildkite checks out to
+`.../climacoupler-ci/$BUILDKITE_BUILD_NUMBER/climacoupler-ci`, which changes every build,
+so a prebuilt depot is invisible to CI until the warmup environment is reached through a
+stable path. A symlink is enough; Julia records the project path it was given rather than
+resolving it.
+
+The same constraint is why a depot is a poor unit to hand to someone else: it is valid
+only against one checkout path, one Julia build and one manifest. A container pins all
+three at once, so that -- rather than a depot tarball -- is the shape a distributable
+prebuilt environment would take.
+
 ## Packages
 
 | package | caches | depends on |

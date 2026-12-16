@@ -25,6 +25,7 @@ The compat entries require Oceananigans 0.120.
     flux to the ice (the conduction through the ice was counted twice), with a transfer
     coefficient of 0.0057 and a friction velocity from the ice–ocean stress. Frazil forms at
     the depth-dependent freezing point, and the ice–ocean drag on the ocean is semi-implicit.
+  - The atmosphere–ocean fluxes use the wind relative to the ocean's surface current.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

@@ -649,6 +649,55 @@ Interfacer.add_coupler_fields!(coupler_field_names, ::OceananigansSimulation) =
 FieldExchanger.accumulated_coupler_fields(::OceananigansSimulation) =
     (:SW_d, :SW_d_diffuse, :LW_d, :P_liq, :P_snow, :F_runoff, :P_atmos)
 
+"""
+    extrinsic_surface_velocity!(uₑ, vₑ, model)
+
+Fill `uₑ` and `vₑ` with the eastward and northward velocity [m s⁻¹] of the top cells of the
+ocean `model`, at cell centers.
+"""
+function extrinsic_surface_velocity!(uₑ, vₑ, model)
+    grid = model.grid
+    arch = OC.Architectures.architecture(grid)
+    OC.Utils.launch!(
+        arch,
+        grid,
+        :xy,
+        _extrinsic_surface_velocity!,
+        uₑ,
+        vₑ,
+        grid,
+        model.velocities,
+    )
+    return nothing
+end
+
+@kernel function _extrinsic_surface_velocity!(uₑ, vₑ, grid, velocities)
+    i, j = @index(Global, NTuple)
+    kᴺ = size(grid, 3)
+    u = OC.Operators.ℑxᶜᵃᵃ(i, j, kᴺ, grid, velocities.u)
+    v = OC.Operators.ℑyᵃᶜᵃ(i, j, kᴺ, grid, velocities.v)
+    @inbounds uₑ[i, j, 1], vₑ[i, j, 1] = OC.Operators.extrinsic_vector(i, j, kᴺ, grid, u, v)
+end
+
+"""
+    FluxCalculator.surface_velocity(csf, sim::OceananigansSimulation)
+
+Return the velocity of the top cells of the ocean, remapped to the boundary space in the basis
+of `csf.u_int` and `csf.v_int`.
+"""
+function FluxCalculator.surface_velocity(csf, sim::OceananigansSimulation)
+    remapping = sim.remapping
+    uₑ, vₑ = remapping.scratch_field_oc1, remapping.scratch_field_oc2
+    extrinsic_surface_velocity!(uₑ, vₑ, sim.ocean.model)
+    Interfacer.remap!(csf.scalar_temp3, uₑ, remapping)
+    Interfacer.remap!(csf.scalar_temp4, vₑ, remapping)
+    uv = remapping.temp_uv_vec
+    uv.components.data.:1 .= csf.scalar_temp3
+    uv.components.data.:2 .= csf.scalar_temp4
+    cartesian_to_contravariant!(csf.scalar_temp3, csf.scalar_temp4, uv, remapping.uv_basis)
+    return @lazy @. StaticArrays.SVector(csf.scalar_temp3, csf.scalar_temp4)
+end
+
 # NOTE: This is 3D, but it will be remapped to 2D
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_temperature}) =
     sim.ocean.model.tracers.T + sim.ocean_properties.C_to_K # convert from Celsius to Kelvin
@@ -804,6 +853,10 @@ NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
         vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
     )
     fs.T_sfc .+= FT(sim.ocean_properties.C_to_K)
+    uₑ, vₑ = remapping.scratch_field_oc1, remapping.scratch_field_oc2
+    extrinsic_surface_velocity!(uₑ, vₑ, sim.ocean.model)
+    gather_cells_to_polys!(fs.u_sfc, eg, vec(OC.interior(uₑ, :, :, 1)))
+    gather_cells_to_polys!(fs.v_sfc, eg, vec(OC.interior(vₑ, :, :, 1)))
     gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
 
     # COARE3 roughness is spatially uniform, so the whole flux configuration

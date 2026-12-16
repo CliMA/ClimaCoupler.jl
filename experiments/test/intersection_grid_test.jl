@@ -677,6 +677,7 @@ end
     fs.sic[1:2:end] .= FT(0.8)
     is.R .= FT(1.0) / FT(2.0) # 1 m of ice at conductivity 2 W/m/K
     is.T_i .= FT(271.2)
+    is.albedo .= α_albedo
     fs.SW_d .= FT(50)
     fs.LW_d .= FT(200)
     is.T_sfc_new .= 0
@@ -688,7 +689,6 @@ end
         config,
         σ,
         ϵ,
-        α_albedo,
         T_melt,
     )
 
@@ -1032,11 +1032,14 @@ end
 end
 
 # Stand-in for a ClimaSeaIce model in the `update_sim!` exchange-grid path
-struct FakeIceModel{G, C, H, S}
+struct FakeIceModel{G, C, H, S, T}
     grid::G
     ice_concentration::C
     external_heat_fluxes::H
     snowfall::S
+    ice_thickness::C
+    snow_thickness::C
+    snow_thermodynamics::T
 end
 Base.eltype(::FakeIceModel) = FT
 
@@ -1049,12 +1052,27 @@ Base.eltype(::FakeIceModel) = FT
     surface_field() = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     ice_concentration, top, snowfall = surface_field(), surface_field(), surface_field()
     OC.set!(ice_concentration, (λ, φ) -> φ < 0 ? FT(0.8) : FT(0))
-    model = FakeIceModel(grid, ice_concentration, (; top), snowfall)
+    # Cold ice under thick snow: the CCSM3 albedo is the cold snow albedo
+    ice_thickness, snow_thickness, top_surface_temperature =
+        surface_field(), surface_field(), surface_field()
+    OC.set!(ice_thickness, 1)
+    OC.set!(snow_thickness, FT(0.1))
+    OC.set!(top_surface_temperature, -5)
+    model = FakeIceModel(
+        grid,
+        ice_concentration,
+        (; top),
+        snowfall,
+        ice_thickness,
+        snow_thickness,
+        (; top_surface_temperature),
+    )
     remapping = (;
         use_exchange_grid = true,
         exchange_grid = eg,
         ice_flux_state = CMIPExt.IceExchangeState{FT}(ice_arch, eg_cpu.n_poly),
         scratch_field_oc1 = surface_field(),
+        scratch_field_oc3 = surface_field(),
     )
     sim = CMIPExt.ClimaSeaIceSimulation(
         (; model),
@@ -1074,8 +1092,8 @@ Base.eltype(::FakeIceModel) = FT
     # Wet cells with ice receive the absorbed radiation as a cell mean and the
     # downward snow flux as positive snowfall, each times the cell's
     # `cell_area_ratio`; all other cells receive neither.
-    α = FT(0.7) # `Val(:surface_direct_albedo)`
-    ϵ = FT(1)   # `Val(:emissivity)`
+    α = FT(0.83) # `Val(:surface_direct_albedo)`
+    ϵ = FT(1)    # `Val(:emissivity)`
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
     ℵ, heat, snow = cell_values(ice_concentration), cell_values(top), cell_values(snowfall)
     r = cell_area_ratio(eg_cpu, grid)

@@ -133,6 +133,8 @@ function ClimaSeaIceSimulation(
     io_freshwater_heat_content = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     x_momentum = OC.Field{OC.Face, OC.Center, Nothing}(grid)
     y_momentum = OC.Field{OC.Center, OC.Face, Nothing}(grid)
+    x_momentum_coefficient = OC.Field{OC.Face, OC.Center, Nothing}(grid)
+    y_momentum_coefficient = OC.Field{OC.Center, OC.Face, Nothing}(grid)
 
     ocean_ice_fluxes = (
         interface_heat = io_bottom_heat_flux,
@@ -142,6 +144,8 @@ function ClimaSeaIceSimulation(
         freshwater_heat_content = io_freshwater_heat_content,
         x_momentum = x_momentum,
         y_momentum = y_momentum,
+        x_momentum_coefficient = x_momentum_coefficient,
+        y_momentum_coefficient = y_momentum_coefficient,
     )
 
     # `compute_sea_ice_ocean_fluxes!` expects a NamedTuple containing fluxes,
@@ -974,11 +978,7 @@ function FluxCalculator.ocean_seaice_fluxes!(
     cₒ = ocean_sim.ocean_properties.heat_capacity
 
     # Compute fluxes for u, v, T, and S from momentum, heat, and freshwater fluxes
-    oc_flux_u = ocean_sim.surface_forcing.u
-    oc_flux_v = ocean_sim.surface_forcing.v
-
-    ρτxio = ice_sim.ocean_ice_interface.fluxes.x_momentum # sea_ice - ocean zonal momentum flux
-    ρτyio = ice_sim.ocean_ice_interface.fluxes.y_momentum # sea_ice - ocean meridional momentum flux
+    io_fluxes = ice_sim.ocean_ice_interface.fluxes
 
     # Update the momentum flux contributions from ocean/sea ice fluxes
     arch = OC.Architectures.architecture(grid)
@@ -987,11 +987,9 @@ function FluxCalculator.ocean_seaice_fluxes!(
         grid,
         :xy,
         _add_ocean_ice_stress!,
-        oc_flux_u,
-        oc_flux_v,
+        ocean_sim.surface_forcing,
         grid,
-        ρτxio,
-        ρτyio,
+        io_fluxes,
         ρₒ⁻¹,
         ice_concentration,
     )
@@ -1004,7 +1002,6 @@ function FluxCalculator.ocean_seaice_fluxes!(
     OC.interior(oc_flux_T, :, :, 1) .+= heat_flux
 
     # The salt held in the ice, and the meltwater with its heat content
-    io_fluxes = ice_sim.ocean_ice_interface.fluxes
     OC.interior(ocean_sim.surface_forcing.S, :, :, 1) .+=
         OC.interior(io_fluxes.salt, :, :, 1)
     OC.interior(ocean_sim.surface_forcing.η, :, :, 1) .+=
@@ -1016,36 +1013,30 @@ function FluxCalculator.ocean_seaice_fluxes!(
 end
 
 """
-    _add_ocean_ice_stress!(oc_flux_u, oc_flux_v, grid, ρτxio, ρτyio, ρₒ⁻¹, ice_concentration)
+    _add_ocean_ice_stress!(surface_forcing, grid, io_fluxes, ρₒ⁻¹, ice_concentration)
 
-Add the contribution from the ocean-ice stress to the surface fluxes for each
-component of the ocean velocity (u and v).
-
-Arguments:
-- `oc_flux_u`: [Field] the surface flux for the ocean zonal velocity.
-- `oc_flux_v`: [Field] the surface flux for the ocean meridional velocity.
-- `grid`: [Grid] the grid used by ocean and ice.
-- `ρτxio`: [Field] the ice-ocean zonal momentum flux.
-- `ρτyio`: [Field] the ice-ocean meridional momentum flux.
-- `ρₒ⁻¹`: [Float] the inverse of the ocean reference density.
-- `ice_concentration`: [Field] the sea ice concentration.
+Add the explicit part of the sea ice–ocean stress `io_fluxes` to the ocean's surface momentum
+fluxes in `surface_forcing`, and set the implicit drag coefficients, each weighted by the ice
+concentration at the velocity's face.
 """
 @kernel function _add_ocean_ice_stress!(
-    oc_flux_u,
-    oc_flux_v,
+    surface_forcing,
     grid,
-    ρτxio,
-    ρτyio,
+    io_fluxes,
     ρₒ⁻¹,
     ice_concentration,
 )
     i, j = @index(Global, NTuple)
-
-    # ℑxᶠᵃᵃ: interpolate faces to centers
-    oc_flux_u[i, j, 1] +=
-        ρτxio[i, j, 1] * ρₒ⁻¹ * OC.Operators.ℑxᶠᵃᵃ(i, j, 1, grid, ice_concentration)
-    oc_flux_v[i, j, 1] +=
-        ρτyio[i, j, 1] * ρₒ⁻¹ * OC.Operators.ℑyᵃᶠᵃ(i, j, 1, grid, ice_concentration)
+    ℵᶠᶜ = OC.Operators.ℑxᶠᵃᵃ(i, j, 1, grid, ice_concentration)
+    ℵᶜᶠ = OC.Operators.ℑyᵃᶠᵃ(i, j, 1, grid, ice_concentration)
+    @inbounds begin
+        surface_forcing.u[i, j, 1] += io_fluxes.x_momentum[i, j, 1] * ρₒ⁻¹ * ℵᶠᶜ
+        surface_forcing.v[i, j, 1] += io_fluxes.y_momentum[i, j, 1] * ρₒ⁻¹ * ℵᶜᶠ
+        surface_forcing.u_coefficient[i, j, 1] =
+            io_fluxes.x_momentum_coefficient[i, j, 1] * ρₒ⁻¹ * ℵᶠᶜ
+        surface_forcing.v_coefficient[i, j, 1] =
+            io_fluxes.y_momentum_coefficient[i, j, 1] * ρₒ⁻¹ * ℵᶜᶠ
+    end
 end
 
 # Additional ClimaSeaIceSimulation getter methods for plotting debug fields

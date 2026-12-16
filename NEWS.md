@@ -21,6 +21,10 @@ The compat entries require Oceananigans 0.120.
     and a blue-green band that decays over 23 m, the clearest open-ocean water (Jerlov type I).
   - The ocean is forced by the gradient of the atmospheric pressure, taken at the atmosphere's
     lowest level.
+  - The sea ice–ocean interface follows the OMIP setup: the ocean loses only the turbulent heat
+    flux to the ice (the conduction through the ice was counted twice), with a transfer
+    coefficient of 0.0057 and a friction velocity from the ice–ocean stress. Frazil forms at
+    the depth-dependent freezing point, and the ice–ocean drag on the ocean is semi-implicit.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

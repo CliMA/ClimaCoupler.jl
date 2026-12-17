@@ -122,8 +122,7 @@ Adapt.adapt_structure(to, f::ThreeEquationHeatFlux) = ThreeEquationHeatFlux(
 Construct a `ThreeEquationHeatFlux` whose conductive flux and internal temperature are taken from the
 thermodynamics of `sea_ice`.
 
-The defaults are those of ClimaOcean's OMIP configuration, with the ratio
-``R = \\alpha_h / \\alpha_s = 35`` of Shi et al. (2021).
+The default ratio ``R = \\alpha_h / \\alpha_s = 35`` is from Shi et al. (2021).
 
 Keyword Arguments
 =================

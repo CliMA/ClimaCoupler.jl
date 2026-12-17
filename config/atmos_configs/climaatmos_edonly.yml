@@ -1,8 +1,7 @@
 # This inherits from config/common_configs/numerics_sphere_he16ze63.yml and config/longrun_configs/amip_target_edonly.yml in ClimaAtmos.jl
 aerosol_radiation: true
 approximate_linear_solve_iters: 2
-dt: "120secs"
-dt_cloud_fraction: "1hours"
+dt: "360secs"
 dt_rad: "1hours"
 dt_save_state_to_disk: "30days"
 dz_bottom: 28.0

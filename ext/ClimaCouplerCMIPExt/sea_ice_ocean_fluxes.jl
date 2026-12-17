@@ -359,6 +359,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     if !isnothing(dynamics)
         kernel_parameters = interface_kernel_parameters(grid)
         τₛ = dynamics.external_momentum_stresses.bottom
+        CSI.SeaIceDynamics.update_external_stress!(τₛ, grid)
         launch!(
             arch,
             grid,

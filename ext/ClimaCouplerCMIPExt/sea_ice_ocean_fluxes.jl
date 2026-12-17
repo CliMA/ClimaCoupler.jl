@@ -599,7 +599,8 @@ end
 
     @inbounds begin
         for k in 1:Nz
-            Tm = melting_temperature(liquidus, S[i, j, k])
+            z = znode(i, j, k, grid, OC.Center(), OC.Center(), OC.Center())
+            Tm = melting_temperature(liquidus, S[i, j, k], z)
             T[i, j, k] = max(T[i, j, k], Tm)
         end
     end
@@ -608,7 +609,8 @@ end
 """
     above_freezing_ocean_temperature!(ocean, grid, sea_ice)
 
-Raise the ocean temperature to the melting temperature of the local salinity wherever it lies below it.
+Raise the ocean temperature to the melting temperature at the local salinity and depth wherever it lies
+below it.
 """
 function above_freezing_ocean_temperature!(ocean, grid, sea_ice)
     T = ocean.model.tracers.T

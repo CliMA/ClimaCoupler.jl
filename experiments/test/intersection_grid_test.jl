@@ -954,11 +954,6 @@ end
         exchange_grid = eg,
         ocean_flux_state = CMIPExt.ExchangeFluxState{FT}(ocean_arch, eg_cpu.n_poly),
         scratch_field_oc3 = surface_field(),
-        remapper_cc_to_oc = CMIPExt.construct_remapper(
-            grid,
-            boundary_space;
-            use_intersection_grid = false,
-        ).remapper_cc_to_oc,
     )
     sim = CMIPExt.OceananigansSimulation(
         (; model),
@@ -1013,10 +1008,9 @@ end
     # Skip the fold row, whose shadow cells are filled by mirroring rather than
     # by the scatter.
     for c in 1:((Ny - 1) * Nx)
-        # The pressure covers dry cells too
-        @test barotropic_potential[c] ≈ P_atmos / reference_density rtol = 1e-12
         if eg_cpu.oc_wet_area[c] > 0
             n_wet += 1
+            @test barotropic_potential[c] ≈ P_atmos / reference_density rtol = 1e-12
             @test flux_T[c] ≈ expected_T * r[c] rtol = 1e-12
             @test shortwave[c] ≈ expected_shortwave * r[c] rtol = 1e-12
             @test flux_η[c] ≈ expected_η * r[c] rtol = 1e-12

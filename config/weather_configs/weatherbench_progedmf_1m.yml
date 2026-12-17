@@ -5,7 +5,8 @@ albedo_model: "CouplerAlbedo"
 strict_params: false
 mode_name: "subseasonal"
 
-coupler_output_dir: "/scratch/asridhar/weatherbench_lmars"
+# derecho machine data paths
+coupler_output_dir: "/resnick/scratch/asridhar/weatherbench_cg"
 initial_condition: "WeatherModel"
 era5_ic_full_pressure: true
 checkpoint_dt: "1000days"
@@ -17,7 +18,8 @@ dz_top: 1500.0
 z_elem: 130
 z_max: 70000.0
 
-hyperdiff: ~
+hyperdiffusion_prandtl_number: 1.0
+divergence_damping_factor: 20.0
 topography_damping_factor: 1.15
 
 ### Microphysics: 1M ###
@@ -26,8 +28,9 @@ topography_damping_factor: 1.15
 microphysics_model: "1M"
 atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
 coupler_toml: ["toml/amip_progedmf_1m.toml"]
-dt: "30secs"
+dt: "20secs"
 dt_cpl: "20secs"
+vorticity_hyperdiffusion_coefficient: 0.16
 
 land_fraction_source: "era5"
 binary_area_fraction: false
@@ -35,6 +38,10 @@ binary_area_fraction: false
 ### integrated land ###
 land_model: "integrated"
 lai_source: "modis_monthly_climatology"
+
+### bucket land ###
+# land_model: "bucket"
+# bucket_albedo_type: "map_temporal"
 
 land_spun_up_ic: false
 land_temperature_anomaly: "nothing"
@@ -51,10 +58,10 @@ output_default_diagnostics: false
 use_coupler_diagnostics: true
 extra_atmos_diagnostics:
   ### daily inst (surface + model-level)
-  - short_name: [tas, mslp, ta, hus, zg, ua, va, wa, pfull, clw, cli, cl, clt, pr, husv]
+  - short_name: [tas, mslp, ta, hus, zg, ua, va, wa, pfull, clw, cli, cl, clt, pr]
     period: 1days
     reduction_time: inst
   ### daily average (surface + model-level)
-  - short_name: [zg, orog, tas, mslp, pr, lwp, iwp, clt, ta, hus, ua, va, wa, clw, cli, cl, pfull, waup, arup, tke, husv]
+  - short_name: [zg, orog, tas, mslp, pr, lwp, iwp, clt, ta, hus, ua, va, wa, clw, cli, cl, pfull, waup, arup, tke]
     period: 1days
     reduction_time: average

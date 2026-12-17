@@ -50,6 +50,11 @@ function diagnostic_schedule(mode::Symbol, interval)
     end
 end
 
+# The explicit surface momentum flux τ plus the implicit coefficient λ times the top-cell
+# velocity u
+@inline surface_momentum_flux(i, j, k, grid, τ, λ, u) =
+    @inbounds τ[i, j, 1] + λ[i, j, 1] * u[i, j, size(grid, 3)]
+
 """
     add_ocean_diagnostics!(ocean_sim::OceananigansSimulation;
                            output_dir = joinpath("output_active", "clima_ocean"),
@@ -98,8 +103,6 @@ function add_ocean_diagnostics!(
     u, v, w = ocean.model.velocities
     η = ocean.model.free_surface.displacement
 
-    τx = ocean_sim.surface_forcing.u
-    τy = ocean_sim.surface_forcing.v
     JT = ocean_sim.surface_forcing.T
     Js = ocean_sim.surface_forcing.S
     Jʷ = ocean_sim.surface_forcing.η
@@ -108,6 +111,29 @@ function add_ocean_diagnostics!(
     # Each computed field gets its own FieldStatus, seeded with the clock time so the status
     # holds the clock's time type
     computed_field_status() = OC.Fields.FieldStatus(clock_time)
+
+    (; u_coefficient, v_coefficient) = ocean_sim.surface_forcing
+    grid = ocean.model.grid
+    τx = OC.Field(
+        OC.KernelFunctionOperation{OC.Face, OC.Center, Nothing}(
+            surface_momentum_flux,
+            grid,
+            ocean_sim.surface_forcing.u,
+            u_coefficient,
+            u,
+        );
+        status = computed_field_status(),
+    )
+    τy = OC.Field(
+        OC.KernelFunctionOperation{OC.Center, OC.Face, Nothing}(
+            surface_momentum_flux,
+            grid,
+            ocean_sim.surface_forcing.v,
+            v_coefficient,
+            v,
+        );
+        status = computed_field_status(),
+    )
 
     surface_indices = (:, :, Nz)
     sea_surface_temperature = OC.Field(T; indices = surface_indices)

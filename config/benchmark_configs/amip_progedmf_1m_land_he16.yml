@@ -3,7 +3,6 @@ albedo_model: "CouplerAlbedo"
 atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
 binary_area_fraction: false
 checkpoint_dt: "366days"
-coupler_toml: ["toml/amip_progedmf_1m.toml"]
 dt: "30secs"
 dt_cpl: "30secs"
 dt_rad: "600secs"

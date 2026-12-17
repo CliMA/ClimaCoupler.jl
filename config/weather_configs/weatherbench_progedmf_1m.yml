@@ -28,7 +28,6 @@ topography_damping_factor: 1.15
 # hyperdiffusion than the 0M base.
 microphysics_model: "1M"
 atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
-coupler_toml: ["toml/amip_progedmf_1m.toml"]
 dt: "20secs"
 dt_cpl: "20secs"
 vorticity_hyperdiffusion_coefficient: 0.16

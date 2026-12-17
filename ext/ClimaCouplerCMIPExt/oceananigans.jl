@@ -44,7 +44,7 @@ function Interfacer.OceanSimulation(::Type{FT}, ::Val{:oceananigans}; kwargs...)
 end
 
 """
-    horizontal_ocean_grid(arch, ocean_grid; z, halo, active_cells_map, minimum_depth, interpolation_passes)
+    horizontal_ocean_grid(arch, ocean_grid; z, halo, minimum_depth, interpolation_passes)
 
 Build the immersed ocean grid named by `ocean_grid`, either `:one_deg_tripolar` or `:orca`.
 
@@ -52,10 +52,6 @@ Both grids come with pre-generated bathymetry: the tripolar grid from the
 `tripolar_one_degree_bathymetry` artifact, generated with the `minimum_depth`, `major_basins` and
 `interpolation_passes` given here (validated against the artifact rather than applied), and the eORCA1
 mesh from the `orca_one_grid` artifact.
-
-`active_cells_map` is exposed because tripolar immersed grids with `active_cells_map = true` exceed the
-4 KiB CUDA kernel parameter limit on sm_60 (P100) even with a minimal closure; disabling the map keeps
-the tripolar grid while staying within the limit.
 """
 function horizontal_ocean_grid(
     arch,
@@ -63,13 +59,12 @@ function horizontal_ocean_grid(
     z,
     Nz,
     halo = (5, 5, 5),
-    active_cells_map = true,
     minimum_depth = 10,
     interpolation_passes = 10,
 )
     if ocean_grid == :orca
         @info "Using ORCA1 ocean grid"
-        return ORCAOneGrid(arch; Nz, z, halo, active_cells_map)
+        return ORCAOneGrid(arch; Nz, z, halo)
     end
 
     @info "Using one-degree tripolar ocean grid"
@@ -85,19 +80,19 @@ function horizontal_ocean_grid(
     return OC.ImmersedBoundaryGrid(
         grid,
         OC.GridFittedBottom(bottom_height);
-        active_cells_map,
+        active_cells_map = true,
     )
 end
 
 """
-    ocean_simulation(arch, ocean_grid; simple_ocean, clock, stop_time, depth, Nz, kwargs...)
+    ocean_simulation(arch, ocean_grid; simple_ocean, clock, stop_time, depth, kwargs...)
 
 Build an Oceananigans `Simulation` on either the standard one-degree tripolar grid
 or the NEMO eORCA1 mesh (`orca`).
 
 Only the grid depends on `ocean_grid`; every other aspect of the simulation is shared.
-With `simple_ocean`, or `Nz` of 10 or fewer, the ocean has `Nz` exponentially spaced levels and
-`simplified_ocean_closure`. Otherwise it follows ClimaOcean's `OneDegree` OMIP configuration: 100 levels
+With `simple_ocean`, the ocean has `simplified_ocean_closure`, 10 exponentially spaced levels, and 150
+barotropic substeps. Otherwise it follows ClimaOcean's `OneDegree` OMIP configuration: 100 levels
 (1.5 m at the surface, at most 100 m), `default_one_degree_closure`, and 300 barotropic substeps.
 
 `depth` defaults to 5500 m, matching the EN4 vertical extent.
@@ -109,7 +104,6 @@ function ocean_simulation(
     clock,
     stop_time,
     depth = 5500,
-    Nz = 60,
     momentum_advection = OC.WENOVectorInvariant(
         order = 5,
         time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 1),
@@ -120,10 +114,11 @@ function ocean_simulation(
     ),
     kwargs...,
 )
-    if simple_ocean || Nz <= 10
+    if simple_ocean
         closure = simplified_ocean_closure()
+        Nz = 10
         z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = true)
-        substeps = simple_ocean ? 70 : 150
+        substeps = 150
     else
         closure = default_one_degree_closure()
         reference_z = OC.ReferenceToStretchedDiscretization(;
@@ -138,8 +133,7 @@ function ocean_simulation(
         z = OC.Grids.MutableVerticalDiscretization(reference_z)
         substeps = 300
     end
-    active_cells_map = !simple_ocean
-    grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz, active_cells_map)
+    grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz)
 
     free_surface = OC.SplitExplicitFreeSurface(grid; substeps)
 
@@ -169,11 +163,9 @@ dispatch in coupling.
 - `output_dir`: Directory for output files
 
 # Optional keyword arguments
-- `simple_ocean`: Whether to use a simple ocean model setup (default: `false`)
+- `simple_ocean`: Whether to use the simplified ocean of the coarse runs (default: `false`)
 - `ocean_grid`: Horizontal grid for Oceananigans (`:one_deg_tripolar` or `:orca`, default: `:one_deg_tripolar`)
 - `depth`: Maximum ocean depth in metres (default: 5500 m for EN4 compatibility)
-- `Nz`: Number of vertical levels of the simplified ocean (default: 60); with neither `simple_ocean`
-  nor 10 or fewer levels, the ocean has OMIP's 100 levels instead
 - `dt`: Time step (default: `1800.0` seconds, or 30 minutes)
 - `comms_ctx`: Communication context (default: `ClimaComms.context()`)
 - `FT_ocean`: Float type for the ocean simulation (default: `Float64`)
@@ -195,7 +187,6 @@ function OceananigansSimulation(
     ocean_grid = :one_deg_tripolar,
     use_intersection_grid = true,
     depth = 5500,
-    Nz = 60,
     dt = 1800.0, # 30 minutes
     comms_ctx = ClimaComms.context(),
     FT_ocean = Float64, # Use Float64 for the ocean to avoid precision issues
@@ -216,7 +207,7 @@ function OceananigansSimulation(
     OC.Oceananigans.defaults.planet_radius = coupled_param_dict["planet_radius"]
 
     # Create ocean simulation
-    simple_ocean && @info "Using simpler ocean setup; to be used for software testing only."
+    simple_ocean && @info "Using the simplified ocean: simplified closure and 10 levels"
 
     if tspan[1] isa ITime
         # create a model clock that uses DateTime, for compatibility with ITime.
@@ -248,7 +239,6 @@ function OceananigansSimulation(
         stop_time,
         simple_ocean,
         depth,
-        Nz,
         Δt = float(dt),
         # need to pass ρ₀ explicitly because it isn't in `Oceananigans.defaults`:
         reference_density = ocean_properties.reference_density,

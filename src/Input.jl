@@ -274,7 +274,7 @@ function argparse_settings()
         arg_type = String
         default = "prescribed"
         "--simple_ocean"
-        help = "Boolean flag indicating whether to use a simpler ocean model setup with Oceananigans [`false` (default), `true`]"
+        help = "Boolean flag indicating whether to use the simplified Oceananigans ocean of the coarse runs: simplified closure and 10 levels [`false` (default), `true`]"
         arg_type = Bool
         default = false
         "--ocean_grid"
@@ -285,10 +285,6 @@ function argparse_settings()
         help = "Float type of the Oceananigans ocean model. [`Float64` (default), `Float32`]"
         arg_type = String
         default = "Float64"
-        "--ocean_vertical_levels"
-        help = "Number of vertical levels of the simplified Oceananigans ocean (`simple_ocean`, or 10 or fewer levels); otherwise the ocean has the 100 levels of the OMIP configuration. [`60` (default)]"
-        arg_type = Int
-        default = 60
         "--use_intersection_grid"
         help = "Boolean flag indicating whether to use the atmosphere-ocean intersection (exchange) grid for surface fractions and ocean/sea-ice fluxes with Oceananigans. Automatically disabled for unsupported setups (column mode, distributed runs). [`true` (default), `false`]"
         arg_type = Bool
@@ -621,7 +617,6 @@ function get_coupler_args(config_dict::Dict)
     simple_ocean = config_dict["simple_ocean"]
     ocean_grid = Symbol(lowercase(config_dict["ocean_grid"]))
     ocean_float_type = config_dict["ocean_float_type"] == "Float64" ? Float64 : Float32
-    ocean_vertical_levels = config_dict["ocean_vertical_levels"]
     use_intersection_grid = config_dict["use_intersection_grid"]
     sst_adjustment = FT(config_dict["sst_adjustment"])
     ocean_progress_interval = config_dict["ocean_progress_interval"]
@@ -717,7 +712,6 @@ function get_coupler_args(config_dict::Dict)
         simple_ocean,
         ocean_grid,
         ocean_float_type,
-        ocean_vertical_levels,
         use_intersection_grid,
         sst_adjustment,
         ocean_progress_interval,

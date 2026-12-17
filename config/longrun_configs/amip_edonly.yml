@@ -5,9 +5,9 @@ binary_area_fraction: false
 bucket_albedo_type: "map_temporal"
 checkpoint_dt: "1months"
 coupler_toml: ["toml/amip_edonly.toml"]
-dt: "180secs"
+dt: "360secs"
 dt_cloud_fraction: "1hours"
-dt_cpl: "180secs"
+dt_cpl: "360secs"
 dt_rad: "1hours"
 energy_check: false
 extra_atmos_diagnostics:

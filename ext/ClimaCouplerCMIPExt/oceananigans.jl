@@ -1019,13 +1019,12 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     oc_flux_S = sim.surface_forcing.S
     OC.interior(oc_flux_S, :, :, 1) .= 0
 
-    # The atmospheric pressure, remapped over whole cells, wet or dry
-    Interfacer.remap!(sim.surface_forcing.barotropic_potential, csf.P_atmos, sim.remapping)
-    OC.interior(sim.surface_forcing.barotropic_potential, :, :, 1) ./= reference_density
-
     if sim.remapping.use_exchange_grid
         return push_exchange_radiation_to_ocean!(sim, csf)
     end
+
+    Interfacer.remap!(sim.surface_forcing.barotropic_potential, csf.P_atmos, sim.remapping)
+    OC.interior(sim.surface_forcing.barotropic_potential, :, :, 1) ./= reference_density
 
     # Remap the shortwave and its diffuse part, then overwrite the shortwave with the part
     # open water absorbs: the direct beam is reflected with the direct albedo and the
@@ -1086,12 +1085,11 @@ end
 """
     push_exchange_radiation_to_ocean!(sim::OceananigansSimulation, csf)
 
-Exchange-grid form of the radiative and freshwater part of
-[`FieldExchanger.update_sim!`](@ref): gather the downwelling radiation,
-precipitation, and runoff onto the polygons, weight radiation and snow by the
-open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto the
-absorbed shortwave, the temperature flux, and the freshwater flux.
-Only wet polygons exist, so dry cells receive exactly nothing. Assumes the
+Exchange-grid form of [`FieldExchanger.update_sim!`](@ref): gather the downwelling
+radiation, precipitation, runoff, and air pressure onto the polygons, weight radiation
+and snow by the open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto
+the absorbed shortwave, the temperature flux, the freshwater flux, and the barotropic
+potential. Only wet polygons exist, so dry cells receive exactly nothing. Assumes the
 temperature flux has just been zeroed.
 """
 NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimulation, csf)
@@ -1153,6 +1151,12 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     Jʷ .= OC.interior(remapping.scratch_field_oc3, :, :, 1)
     OC.interior(sim.surface_forcing.freshwater_heat_content, :, :, 1) .=
         OC.interior(sim.ocean.model.tracers.T, :, :, Nz) .* Jʷ
+
+    gather_nodes_to_polys!(fs.scratch1, eg, se_nodal_vec(csf.P_atmos))
+    potential_cells = vec(OC.interior(sim.surface_forcing.barotropic_potential, :, :, 1))
+    scatter_polys_to_cells_normalized!(potential_cells, eg, fs.scratch1)
+    mirror_fold_partners!(potential_cells, grid)
+    potential_cells ./= ρ_ref
     return nothing
 end
 

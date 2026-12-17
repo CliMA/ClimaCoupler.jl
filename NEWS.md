@@ -13,9 +13,9 @@ The compat entries require Oceananigans 0.120.
     the ocean in `surface_forcing`.
   - Precipitation, evaporation, land runoff, and the melt and growth of sea ice change the
     ocean's volume through its z-star free surface, instead of its salinity through a virtual
-    salt flux. The freshwater carries no salt. Precipitation, evaporation, and runoff exchange
-    water at the sea surface temperature, ice melted at its base enters at the ice–ocean
-    interface temperature, and other meltwater at 0 °C. The ocean supplies the heat that melts
+    salt flux. The freshwater carries no salt. Precipitation and runoff enter at the sea surface
+    temperature, evaporation takes its heat through the turbulent heat flux, ice melted at its
+    base enters at the ice–ocean interface temperature, and other meltwater at 0 °C. The ocean supplies the heat that melts
     the snow falling on open water.
   - The ocean absorbs the shortwave below its surface, in a red band that decays over 0.35 m
     and a blue-green band that decays over 23 m, the clearest open-ocean water (Jerlov type I).

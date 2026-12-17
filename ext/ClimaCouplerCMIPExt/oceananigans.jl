@@ -809,13 +809,11 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
         (1.0 .- ice_concentration) .* (remapped_F_lh .+ remapped_F_sh) ./
         (reference_density * heat_capacity)
 
-    # Evaporation from open water leaves at the sea surface temperature
+    # Evaporation from open water, whose heat the turbulent heat flux above already carries
     Interfacer.remap!(sim.remapping.scratch_field_oc1, F_turb_moisture, sim.remapping) # moisture flux
     evaporation = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
     evaporation .*= (1 .- ice_concentration) ./ reference_density
-    Tᴺ = OC.interior(sim.ocean.model.tracers.T, :, :, grid.Nz)
     OC.interior(sim.surface_forcing.η, :, :, 1) .-= evaporation
-    OC.interior(sim.surface_forcing.freshwater_heat_content, :, :, 1) .-= Tᴺ .* evaporation
     return nothing
 end
 
@@ -937,15 +935,14 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
 
-    # Evaporation (upward positive) from open water leaves at the sea surface temperature.
+    # Evaporation (upward positive) from open water, whose heat the turbulent heat flux above
+    # already carries.
     @. fs.scratch1 = (1 - fs.sic) * fs.F_moisture / reference_density
     evaporation_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(evaporation_cells, eg, fs.scratch1)
     mirror_fold_partners!(evaporation_cells, grid)
     evaporation = OC.interior(remapping.scratch_field_oc3, :, :, 1)
-    Tᴺ = OC.interior(sim.ocean.model.tracers.T, :, :, grid.Nz)
     OC.interior(sim.surface_forcing.η, :, :, 1) .-= evaporation
-    OC.interior(sim.surface_forcing.freshwater_heat_content, :, :, 1) .-= Tᴺ .* evaporation
     return nothing
 end
 

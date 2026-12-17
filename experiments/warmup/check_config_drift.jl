@@ -16,7 +16,14 @@ const ATMOS_EXPECTED = Dict(
     # cluster, where that artifact is present, and the deviation was costing roughly half
     # the residual compile left in `get_simulation`: `DecayingProfile` never reaches the
     # ERA5 read and regrid, so no image cached it.
-    "t_end" => "the workload runs briefly",
+    # `t_end` was listed here as "the workload runs briefly". It is not a free runtime
+    # value: ClimaAtmos picks its default diagnostics from the simulation duration
+    # (`frequency_averages` in `src/diagnostics/default_diagnostics.jl`), bucketed at
+    # 1 hour, 1 day, 30 days and 90 days. Those accumulators are part of the diagnostics
+    # handler's type and so of the `CoupledSimulation` type, so a `t_end` in a different
+    # bucket than production yields images a real launch cannot use -- measured at 415 s,
+    # essentially all the residual compile. Both configs now carry production's `t_end`
+    # and shorten the run by other means, so any difference here is real drift.
     # The coupler applies these itself in `get_atmos_config_dict`, so a standalone
     # atmosphere workload has to replicate them or it caches the wrong types.
     "surface_setup" => "coupler override",
@@ -31,7 +38,6 @@ const ATMOS_EXPECTED = Dict(
 
 const CMIP_EXPECTED = Dict(
     "atmos_config_file" => "points at the warmup atmosphere config",
-    "t_end" => "the workload runs briefly",
     "rmse_check" => "only gates `postprocess`, which the workload never reaches",
     # Shortened so every schedule fires at least once during the short run; `time_to_period`
     # maps all of these to `Dates.Millisecond`, so the schedule type is preserved.

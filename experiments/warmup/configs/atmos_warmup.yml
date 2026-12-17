@@ -30,7 +30,13 @@ prognostic_tke: true
 rad: "allskywithclear"
 rayleigh_sponge: true
 surface_setup: "PrescribedSurface"
-t_end: "600secs"
+# Matches production. ClimaAtmos picks its default diagnostics from the simulation
+# *duration* (`frequency_averages`): >= 90 days gets monthly averages, < 1 hour gets none
+# at all. Those accumulators are part of the diagnostics handler's type, so a short
+# `t_end` here would cache an atmosphere production never builds. Nothing in these
+# workloads integrates to `t_end` -- they build a simulation and take at most one step --
+# so matching production costs no run time.
+t_end: "120days"
 time_varying_trace_gases: ["CO2", "O3"]
 # No `toml` key: since #2242 a coupled run builds one parameter set and rejects an
 # atmosphere `toml`. The parameter file lives in `cmip_warmup.yml` under `coupler_toml`,

@@ -33,7 +33,12 @@ start_date: "20100101"
 # path in `FieldExchanger.step_model_sims!`, so the workload must take it to cache it.
 step_concurrently: true
 surface_setup: "PrescribedSurface"
-t_end: "2160secs"
+# Matches production, for the `frequency_averages` reason in `atmos_warmup.yml`: a short
+# `t_end` gave the atmosphere no averaged default diagnostics, so the warmup cached a
+# `CoupledSimulation` type production never builds and a real launch recompiled every
+# method specialised on it -- 415 s, essentially all the residual compile.
+# `CMIPWarmup` shortens `tspan` after construction so the workload still runs briefly.
+t_end: "186days"
 topo_smoothing: true
 topography: "Earth"
 use_intersection_grid: true

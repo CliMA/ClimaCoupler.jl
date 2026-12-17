@@ -560,13 +560,78 @@ function gather_downward_fluxes!(
     csf,
 ) where {names}
     nodals = values(NamedTuple{names}(remapping.downward_flux_scratch))
-    for (nodal, name) in zip(nodals, names)
-        nodal .= getproperty(csf, name)
-        Utilities.apply_dss!(nodal, remapping.flux_dss_buffer)
-    end
+    copy_fields!(nodals, map(name -> getproperty(csf, name), names))
+    dss_fields!(
+        nodals,
+        downward_dss_buffer(get(remapping, :downward_dss_buffers, nothing), Val(names)),
+        remapping.flux_dss_buffer,
+    )
     eg = remapping.exchange_grid
     gather_nodes_to_polys!(values(poly_values), eg, map(se_nodal_vec, nodals), eg.tweight)
     return poly_values
+end
+
+# The `MultiDSSBuffer` built for a set of downward fluxes, in the order of
+# `downward_flux_scratch`, or `nothing` for a set without one (DSS'd field by field).
+downward_dss_buffer(buffers, ::Val) = nothing
+downward_dss_buffer(
+    buffers::NamedTuple,
+    ::Val{(:SW_d, :SW_d_diffuse, :LW_d, :P_liq, :P_snow)},
+) = buffers.all
+downward_dss_buffer(buffers::NamedTuple, ::Val{(:SW_d, :LW_d)}) = buffers.radiation
+
+"""
+    dss_fields!(fields::Tuple, multi_buffer, buffer)
+
+Weighted DSS of every field in `fields`. With a `MultiDSSBuffer` built for these
+fields, all of them share one exchange (one device synchronization and one message
+per neighboring process); otherwise each field is DSS'd on its own with `buffer`.
+Does nothing when `buffer` is `nothing` (a space that needs no DSS).
+"""
+function dss_fields!(fields::Tuple, multi_buffer, buffer)
+    isnothing(buffer) && return nothing
+    if isnothing(multi_buffer)
+        foreach(field -> Utilities.apply_dss!(field, buffer), fields)
+    else
+        CC.Spaces.weighted_dss!(fields => multi_buffer)
+    end
+    return nothing
+end
+
+"""
+    copy_fields!(dsts::Tuple, srcs::Tuple)
+
+`dsts[i] .= srcs[i]` for all `i`, in one kernel launch. All fields must have the
+same layout (the coupler boundary space).
+"""
+function copy_fields!(dsts::Tuple, srcs::Tuple)
+    CC.DataLayouts.foreach_point(
+        map(CC.Fields.field_values, dsts),
+        map(CC.Fields.field_values, srcs);
+        shmem = Val(:none),
+    ) do dst_pts, src_pts
+        map((dst, src) -> (dst[] = src[]; nothing), dst_pts, src_pts)
+    end
+    return nothing
+end
+
+"""
+    normalize_by_coverage!(dsts::Tuple, cov)
+
+`dst .= ifelse.(cov .> 0, dst ./ cov, 0)` for every field in `dsts`, in one kernel
+launch.
+"""
+function normalize_by_coverage!(dsts::Tuple, cov)
+    z = zero(CC.Spaces.undertype(axes(cov)))
+    CC.DataLayouts.foreach_point(
+        map(CC.Fields.field_values, dsts),
+        CC.Fields.field_values(cov);
+        shmem = Val(:none),
+    ) do dst_pts, cov_pt
+        c = cov_pt[]
+        map(dst -> (dst[] = ifelse(c > 0, dst[] / c, z); nothing), dst_pts)
+    end
+    return nothing
 end
 
 """
@@ -608,24 +673,19 @@ NVTX.@annotate function scatter_poly_fluxes_to_boundary!(
 )
     fx = remapping.flux_scratch
     cov = remapping.weight_cov_scratch
-    buf = remapping.flux_dss_buffer
-    flux_weight_coverage!(cov, eg, weight, buf)
+    scatter_polys_to_nodes!(se_nodal_vec(cov), eg, weight)
 
-    dsts = (
-        fx.F_sh,
-        fx.F_lh,
-        fx.F_turb_moisture,
-        fx.F_turb_ρτxz,
-        fx.F_turb_ρτyz,
-        fx.T_2m,
-        fx.q_2m,
-    )
+    dsts = scattered_flux_fields(fx)
     srcs = (fs.F_sh, fs.F_lh, fs.F_moisture, fs.F_τu, fs.F_τv, fs.T_2m, fs.q_2m)
     scatter_polys_to_nodes!(map(se_nodal_vec, dsts), eg, srcs, weight)
-    z = zero(CC.Spaces.undertype(axes(cov)))
-    for dst in dsts
-        _dss_and_normalize!(dst, cov, buf, z)
-    end
+    # The coverage and the seven fields are DSS'd with one exchange, then each
+    # field is divided by the DSS'd coverage.
+    dss_fields!(
+        (cov, dsts...),
+        get(remapping, :scattered_flux_dss_buffer, nothing),
+        remapping.flux_dss_buffer,
+    )
+    normalize_by_coverage!(dsts, cov)
 
     parent(remapping.temp_uv_vec.components.data.:1) .= parent(fx.F_turb_ρτxz)
     parent(remapping.temp_uv_vec.components.data.:2) .= parent(fx.F_turb_ρτyz)
@@ -650,12 +710,21 @@ control-volume average of the per-polygon `T⁴`,
 function emission_temperature!(field, remapping, T⁴, weight)
     eg = remapping.exchange_grid
     cov = remapping.weight_cov_scratch
-    buf = remapping.flux_dss_buffer
     FT = CC.Spaces.undertype(axes(field))
-    flux_weight_coverage!(cov, eg, weight, buf)
+    scatter_polys_to_nodes!(se_nodal_vec(cov), eg, weight)
     @. T⁴ = weight * T⁴
     scatter_polys_to_nodes!(se_nodal_vec(field), eg, T⁴)
-    _dss_and_normalize!(field, cov, buf, zero(FT))
-    @. field = sqrt(sqrt(field))
+    # The coverage and the field share one exchange.
+    dss_fields!(
+        (cov, field),
+        get(remapping, :coverage_pair_dss_buffer, nothing),
+        remapping.flux_dss_buffer,
+    )
+    @. field = ifelse(cov > 0, sqrt(sqrt(field / cov)), zero(FT))
     return field
 end
+
+# The fields `scatter_poly_fluxes_to_boundary!` fills, in the order of the
+# sources it scatters and of `scattered_flux_dss_buffer` after the coverage.
+scattered_flux_fields(fx) =
+    (fx.F_sh, fx.F_lh, fx.F_turb_moisture, fx.F_turb_ρτxz, fx.F_turb_ρτyz, fx.T_2m, fx.q_2m)

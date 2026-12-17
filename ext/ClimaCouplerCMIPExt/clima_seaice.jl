@@ -280,7 +280,9 @@ function sea_ice_albedo!(α, sim::ClimaSeaIceSimulation)
     Tₛ = top_thermodynamics(sim).top_surface_temperature
     hⁱ = model.ice_thickness
     hˢ = model.snow_thickness
-    OC.Utils.launch!(arch, grid, :xy, _sea_ice_albedo!, α, hⁱ, hˢ, Tₛ)
+    # All columns, dry ones included, since the result is remapped to the boundary space
+    columns = OC.Utils.KernelParameters(1:size(grid, 1), 1:size(grid, 2))
+    OC.Utils.launch!(arch, grid, columns, _sea_ice_albedo!, α, hⁱ, hˢ, Tₛ)
     return α
 end
 

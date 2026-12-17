@@ -219,9 +219,8 @@ Add each declared coupler field in `csf` into the accumulator. Called from
 Increments `n_coupler_steps`, which is this sum's own divisor.
 """
 function accumulate_coupler_fields!(acc::FluxAccumulator, csf)
-    for name in keys(acc.coupler_fields)
-        acc.coupler_fields[name] .+= getproperty(csf, name)
-    end
+    names = keys(acc.coupler_fields)
+    add_fields!(values(acc.coupler_fields), map(name -> getproperty(csf, name), names))
     acc.n_coupler_steps[] += 1
     return nothing
 end
@@ -236,12 +235,49 @@ and increment `n_steps`. Called once per coupling step from
 `update_turbulent_fluxes!` push.
 """
 function accumulate!(acc::FluxAccumulator, fields)
-    @. acc.F_lh += fields.F_lh
-    @. acc.F_sh += fields.F_sh
-    @. acc.F_turb_moisture += fields.F_turb_moisture
-    @. acc.F_turb_ρτxz += fields.F_turb_ρτxz
-    @. acc.F_turb_ρτyz += fields.F_turb_ρτyz
+    add_fields!(
+        (acc.F_lh, acc.F_sh, acc.F_turb_moisture, acc.F_turb_ρτxz, acc.F_turb_ρτyz),
+        (
+            fields.F_lh,
+            fields.F_sh,
+            fields.F_turb_moisture,
+            fields.F_turb_ρτxz,
+            fields.F_turb_ρτyz,
+        ),
+    )
     acc.n_steps[] += 1
+    return nothing
+end
+
+"""
+    same_layout(fields...)
+
+Whether all `fields` are ClimaCore `Field`s on the same space, so that one
+`DataLayouts.foreach_point` kernel can update them together.
+"""
+same_layout(fields...) =
+    all(field -> field isa CC.Fields.Field, fields) &&
+    all(field -> axes(field) == axes(first(fields)), fields)
+
+"""
+    add_fields!(dsts::Tuple, srcs::Tuple)
+
+`dsts[i] .+= srcs[i]` for all `i`, in one kernel launch when all fields share a
+space, and one broadcast per field otherwise.
+"""
+function add_fields!(dsts::Tuple, srcs::Tuple)
+    isempty(dsts) && return nothing
+    if same_layout(dsts..., srcs...)
+        CC.DataLayouts.foreach_point(
+            map(CC.Fields.field_values, dsts),
+            map(CC.Fields.field_values, srcs);
+            shmem = Val(:none),
+        ) do dst_pts, src_pts
+            map((dst, src) -> (dst[] += src[]; nothing), dst_pts, src_pts)
+        end
+    else
+        foreach((dst, src) -> (dst .+= src), dsts, srcs)
+    end
     return nothing
 end
 
@@ -601,15 +637,10 @@ function update_flux_fields!(
     # Zero out fluxes where the area fraction is zero
     # Multiplying by `area_fraction` is not sufficient because the fluxes may
     # be NaN where the area fraction is zero.
-    @. F_turb_ρτxz = ifelse(area_fraction ≈ 0, zero(F_turb_ρτxz), F_turb_ρτxz)
-    @. F_turb_ρτyz = ifelse(area_fraction ≈ 0, zero(F_turb_ρτyz), F_turb_ρτyz)
-    @. F_sh = ifelse(area_fraction ≈ 0, zero(F_sh), F_sh)
-    @. F_lh = ifelse(area_fraction ≈ 0, zero(F_lh), F_lh)
-    @. F_turb_moisture = ifelse(area_fraction ≈ 0, zero(F_turb_moisture), F_turb_moisture)
+    fields = (; F_turb_ρτxz, F_turb_ρτyz, F_lh, F_sh, F_turb_moisture)
+    mask_by_area_fraction!(values(fields), area_fraction)
 
     # update the fluxes, which are now area fraction-masked, of this surface model
-    fields = (; F_turb_ρτxz, F_turb_ρτyz, F_lh, F_sh, F_turb_moisture)
-
     if isnothing(accumulator)
         FluxCalculator.update_turbulent_fluxes!(sim, fields)
     else
@@ -619,13 +650,75 @@ function update_flux_fields!(
     # update fluxes in the coupler fields
     # add the flux contributing from this surface to the coupler field
     # note that the fluxes are area-weighted here when we provide them to the atmosphere
-    @. csf.F_turb_ρτxz += F_turb_ρτxz * area_fraction
-    @. csf.F_turb_ρτyz += F_turb_ρτyz * area_fraction
-    @. csf.F_lh += F_lh * area_fraction
-    @. csf.F_sh += F_sh * area_fraction
-    @. csf.F_turb_moisture += F_turb_moisture * area_fraction
+    add_area_weighted_fluxes!(csf, area_fraction, fields, fluxes.T_2m, fluxes.q_2m)
+    return nothing
+end
 
-    add_screen_level_values!(csf, area_fraction, fluxes.T_2m, fluxes.q_2m)
+"""
+    mask_by_area_fraction!(fluxes::Tuple, area_fraction)
+
+Set each field in `fluxes` to zero where `area_fraction ≈ 0`, in one kernel launch
+when all fields share a space.
+"""
+function mask_by_area_fraction!(fluxes::Tuple, area_fraction)
+    if same_layout(area_fraction, fluxes...)
+        CC.DataLayouts.foreach_point(
+            map(CC.Fields.field_values, fluxes),
+            CC.Fields.field_values(area_fraction);
+            shmem = Val(:none),
+        ) do flux_pts, area_fraction_pt
+            a = area_fraction_pt[]
+            map(flux_pts) do flux
+                flux[] = ifelse(a ≈ 0, zero(flux[]), flux[])
+                return nothing
+            end
+        end
+    else
+        foreach(fluxes) do flux
+            @. flux = ifelse(area_fraction ≈ 0, zero(flux), flux)
+        end
+    end
+    return nothing
+end
+
+"""
+    add_area_weighted_fluxes!(csf, area_fraction, fields, T_2m, q_2m)
+
+Add the `area_fraction`-weighted turbulent fluxes in `fields` to the coupler fields
+`csf.F_*`, and the screen-level values `T_2m` and `q_2m` as in
+[`add_screen_level_values!`](@ref), in one kernel launch when all fields share a
+space.
+"""
+function add_area_weighted_fluxes!(csf, area_fraction, fields, T_2m, q_2m)
+    names = (:F_turb_ρτxz, :F_turb_ρτyz, :F_lh, :F_sh, :F_turb_moisture)
+    dsts = map(name -> getproperty(csf, name), names)
+    srcs = map(name -> getproperty(fields, name), names)
+    screen_dsts = (csf.T_2m, csf.q_2m)
+    screen_srcs = (T_2m, q_2m)
+    if same_layout(area_fraction, dsts..., srcs..., screen_dsts..., screen_srcs...)
+        CC.DataLayouts.foreach_point(
+            map(CC.Fields.field_values, dsts),
+            map(CC.Fields.field_values, srcs),
+            map(CC.Fields.field_values, screen_dsts),
+            map(CC.Fields.field_values, screen_srcs),
+            CC.Fields.field_values(area_fraction);
+            shmem = Val(:none),
+        ) do dst_pts, src_pts, screen_dst_pts, screen_src_pts, area_fraction_pt
+            a = area_fraction_pt[]
+            map((dst, src) -> (dst[] += src[] * a; nothing), dst_pts, src_pts)
+            # Multiplying by `area_fraction` is not sufficient because the values
+            # may be NaN where the area fraction is zero.
+            map(screen_dst_pts, screen_src_pts) do dst, src
+                dst[] += ifelse(iszero(a), zero(dst[]), src[] * a)
+                return nothing
+            end
+        end
+    else
+        foreach(dsts, srcs) do dst, src
+            @. dst += src * area_fraction
+        end
+        add_screen_level_values!(csf, area_fraction, T_2m, q_2m)
+    end
     return nothing
 end
 

@@ -523,6 +523,28 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
             q_2m = CC.Fields.zeros(boundary_space),
         )
         flux_dss_buffer = Utilities.init_dss_buffer(flux_scratch.F_sh)
+        # Buffers that DSS several fields with one exchange: the coverage with the
+        # scattered fluxes, the coverage with one emission temperature, and each set
+        # of downward fluxes gathered by `gather_downward_fluxes!`.
+        if isnothing(flux_dss_buffer)
+            scattered_flux_dss_buffer = nothing
+            coverage_pair_dss_buffer = nothing
+            downward_dss_buffers = nothing
+        else
+            scattered_flux_dss_buffer = CC.Spaces.create_dss_buffer(
+                weight_cov_scratch,
+                scattered_flux_fields(flux_scratch)...,
+            )
+            coverage_pair_dss_buffer =
+                CC.Spaces.create_dss_buffer(weight_cov_scratch, flux_scratch.F_sh)
+            downward_dss_buffers = (;
+                all = CC.Spaces.create_dss_buffer(values(downward_flux_scratch)...),
+                radiation = CC.Spaces.create_dss_buffer(
+                    downward_flux_scratch.SW_d,
+                    downward_flux_scratch.LW_d,
+                ),
+            )
+        end
     else
         exchange_grid = nothing
         wet_ocean_fraction = nothing
@@ -532,6 +554,9 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
         downward_flux_scratch = nothing
         flux_scratch = nothing
         flux_dss_buffer = nothing
+        scattered_flux_dss_buffer = nothing
+        coverage_pair_dss_buffer = nothing
+        downward_dss_buffers = nothing
     end
     uv_basis = uv_basis_coefficients(boundary_space)
 
@@ -554,6 +579,9 @@ function construct_remapper(grid_oc, boundary_space; use_intersection_grid = tru
         downward_flux_scratch,
         flux_scratch,
         flux_dss_buffer,
+        scattered_flux_dss_buffer,
+        coverage_pair_dss_buffer,
+        downward_dss_buffers,
         uv_basis,
         # Resolved once: `Base.get_extension` builds a `PkgId` and is type-unstable
         mirror_fold! = get_ConservativeRegriddingOCExt().mirror_fold_partners!,

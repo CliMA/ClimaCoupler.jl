@@ -399,16 +399,14 @@ end
    FieldExchanger.import_atmos_fields!(csf, sim::ClimaLandSimulation, atmos_sim)
 
 Import non-default coupler fields from the atmosphere simulation into the coupler fields.
-These include the diffuse fraction of light, shortwave and longwave downwelling radiation,
-air pressure, and CO2 concentration.
+These include the diffuse fraction of light, air pressure, and CO2 concentration.
 
-The default coupler fields will be imported by the default method implemented in
-FieldExchanger.jl.
+The default coupler fields, including the shortwave and longwave downwelling
+radiation, are imported by the default method implemented in FieldExchanger.jl,
+which runs just before this one.
 """
 function FieldExchanger.import_atmos_fields!(csf, sim::ClimaLandSimulation, atmos_sim)
     Interfacer.get_field!(csf.diffuse_fraction, atmos_sim, Val(:diffuse_fraction))
-    Interfacer.get_field!(csf.SW_d, atmos_sim, Val(:SW_d))
-    Interfacer.get_field!(csf.LW_d, atmos_sim, Val(:LW_d))
     Interfacer.get_field!(csf.P_atmos, atmos_sim, Val(:air_pressure))
     # CO2 is a scalar for now so it doesn't need remapping
     csf.c_co2 .= Interfacer.get_field(atmos_sim, Val(:co2))

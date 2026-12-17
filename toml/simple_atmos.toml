@@ -1,0 +1,19 @@
+[precipitation_timescale]
+value = 3700
+type = "float"
+
+[supersaturation_precipitation_threshold]
+value = 0.0235
+type = "float"
+
+[cloud_fraction_steepness_scale]
+value = 1.07
+type = "float"
+
+[cloud_fraction_eps_rel]
+value = 0.051
+type = "float"
+
+[mixing_length_tke_l_inf]
+value = 134
+type = "float"

@@ -1,14 +1,16 @@
 FLOAT_TYPE: "Float32"
+aerosol_radiation: false
 albedo_model: "CouplerAlbedo"
 atmos_config_file: "config/atmos_configs/climaatmos_edonly.yml"
 binary_area_fraction: false
 bucket_albedo_type: "map_temporal"
 checkpoint_dt: "1months"
-coupler_toml: ["toml/amip_edonly.toml"]
-dt: "360secs"
-dt_cloud_fraction: "1hours"
-dt_cpl: "360secs"
+coupler_toml: ["toml/simple_atmos.toml"]
+dt: "300secs"
+dt_cpl: "300secs"
 dt_rad: "1hours"
+dz_bottom: 50.0
+dz_top: 8000.0
 energy_check: false
 extra_atmos_diagnostics:
   - short_name: [hur, hus, ta]
@@ -16,14 +18,22 @@ extra_atmos_diagnostics:
     reduction_time: average
     pressure_coordinates: true
     compute_every: 6hours
+h_elem: 16
 initial_condition: "AMIPFromERA5"
 mode_name: "amip"
 netcdf_interpolate_z_over_msl: true
+non_orographic_gravity_wave: false
+orographic_gravity_wave: ~
 output_default_diagnostics: true
+prescribed_aerosols: []
+rad: "allskywithclear"
 rmse_check: true
 start_date: "20100101"
 surface_setup: "PrescribedSurface"
-t_end: "366days"
+t_end: "1830days"
+time_varying_trace_gases: []
 topo_smoothing: true
 topography: "Earth"
 walltime_debug: true
+z_elem: 30
+z_max: 60000.0

@@ -662,10 +662,12 @@ ocean `model`, at cell centers.
 function extrinsic_surface_velocity!(uₑ, vₑ, model)
     grid = model.grid
     arch = OC.Architectures.architecture(grid)
+    # All columns, dry ones included, since the result is remapped to the boundary space
+    columns = OC.Utils.KernelParameters(1:size(grid, 1), 1:size(grid, 2))
     OC.Utils.launch!(
         arch,
         grid,
-        :xy,
+        columns,
         _extrinsic_surface_velocity!,
         uₑ,
         vₑ,
@@ -712,7 +714,9 @@ function surface_temperature!(field, sim::OceananigansSimulation)
     arch = OC.Architectures.architecture(grid)
     (; T, S) = sim.ocean.model.tracers
     C_to_K = sim.ocean_properties.C_to_K
-    OC.Utils.launch!(arch, grid, :xy, _surface_temperature!, field, grid, T, S, C_to_K)
+    # All columns, dry ones included, since the result is remapped to the boundary space
+    columns = OC.Utils.KernelParameters(1:size(grid, 1), 1:size(grid, 2))
+    OC.Utils.launch!(arch, grid, columns, _surface_temperature!, field, grid, T, S, C_to_K)
     return field
 end
 

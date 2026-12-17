@@ -23,7 +23,7 @@ ice_model: "clima_seaice"
 ocean_model: "oceananigans"
 ocean_grid: "orca"
 ocean_float_type: "Float32"
-ocean_vertical_levels: 10
+simple_ocean: true
 dt_atmos: "600secs"
 dt_cpl: "600secs"
 dt_land: "600secs"

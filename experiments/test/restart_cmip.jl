@@ -1,12 +1,13 @@
-# This test runs a small CMIP simulation four times.
+# This test runs a small CMIP simulation and restarts it from checkpoints.
 #
-# - The first time the simulation is run for four steps
-# - The second time the simulation is run for two steps
-# - The third time the simulation is run for two steps, but restarting from the
-#   second simulation
+# - Four steps, then a restart from the checkpoint at the end that takes one more step.
+# - Two steps, then a restart from the checkpoint at 720 s, which must match the
+#   checkpointed state.
+# - Both continue to 1440 s, together with a restart from the checkpoint at 1080 s. The
+#   restarted runs must match the original one.
 #
-# After all these simulations are run, we compare the first and last runs. They
-# should be bit-wise identical.
+# The ocean and sea ice step every two coupling steps. The checkpoint at 720 s falls inside
+# their averaging window, and the one at 1080 s holds the fluxes pushed for their next step.
 #
 # The content of the simulation is not the most important, but it helps if it
 # has all of the complexity possible.
@@ -42,9 +43,6 @@ config_dict = Input.get_coupler_config_dict(config_file)
 # Four steps
 four_steps = deepcopy(config_dict)
 
-four_steps["dt_cpl"] = "360secs"
-four_steps["dt_ocean"] = "360secs"
-four_steps["dt_seaice"] = "360secs"
 four_steps["t_end"] = "1440secs"
 four_steps["coupler_output_dir"] = tmpdir
 four_steps["checkpoint_dt"] = "1440secs"
@@ -68,57 +66,74 @@ cs_four_steps_reading = setup_and_run(four_steps_reading)
     @test cs_four_steps_reading.tspan[1] == cs_four_steps.tspan[2]
 end
 
-# Two steps + two steps (2 × 360 s = 720 s each half)
-two_steps = deepcopy(config_dict)
+# The original run stops at 720 s and at 1080 s to restart from its checkpoints
+original = deepcopy(config_dict)
 
-two_steps["dt_cpl"] = "360secs"
-two_steps["dt_ocean"] = "360secs"
-two_steps["dt_seaice"] = "360secs"
-two_steps["t_end"] = "720secs"
-two_steps["coupler_output_dir"] = tmpdir
+original["t_end"] = "1440secs"
+original["coupler_output_dir"] = tmpdir
 # restart_cmip.yml sets dt_nogw/dt_ogw to 360 s so checkpoint_dt (360 s here, 1440 s in
 # four_steps) is an integer multiple of the GW callback periods (ClimaAtmos checks
 # checkpoint_dt / dt_nogw and checkpoint_dt / dt_ogw).
-two_steps["checkpoint_dt"] = "360secs"
-two_steps["job_id"] = "two_steps"
+original["checkpoint_dt"] = "360secs"
+original["job_id"] = "original"
 
-# Copying since setup_and_run changes its content
 println("Simulating two steps")
-cs_two_steps1 = setup_and_run(two_steps)
+cs_original = Interfacer.CoupledSimulation(original)
+step!(cs_original)
+step!(cs_original)
 
-println("Restarting from checkpoint, initialization only")
-# Construct a restarted CoupledSimulation at t = 720s, but do not advance it.
-restart_init = deepcopy(two_steps)
-restart_init["t_end"] = "720secs" # equal to the restart t_start
-restart_init["detect_restart_files"] = true
-restart_init["restart_dir"] = cs_two_steps1.dir_paths.checkpoints_dir
-restart_init["restart_t"] = 720
-restart_init["restart_cache"] = true
-restart_init["job_id"] = "two_steps_restart_init_only"
-cs_two_steps_restart_init = Interfacer.CoupledSimulation(restart_init)
+println("Restarting from the checkpoint at 720 s")
+restart_720 = deepcopy(original)
+restart_720["detect_restart_files"] = true
+restart_720["restart_dir"] = cs_original.dir_paths.checkpoints_dir
+restart_720["restart_t"] = 720
+restart_720["restart_cache"] = true
+restart_720["job_id"] = "restart_720"
+cs_restart_720 = Interfacer.CoupledSimulation(restart_720)
+
+# Ice/ocean: compare prognostic Fields only. Walking the full model hits
+# reconstructed grid/cache internals (not restored from JLD2) and is not a
+# meaningful restart check. `compare_cmip.jl` compares Field data via `parent`.
+function test_surfaces_match(cs1, cs2)
+    @test compare(
+        cs1.model_sims.land_sim.integrator.u,
+        cs2.model_sims.land_sim.integrator.u,
+    )
+    @test compare(
+        OC.prognostic_fields(cs1.model_sims.ice_sim.ice.model),
+        OC.prognostic_fields(cs2.model_sims.ice_sim.ice.model),
+    )
+    @test compare(
+        OC.prognostic_fields(cs1.model_sims.ocean_sim.ocean.model),
+        OC.prognostic_fields(cs2.model_sims.ocean_sim.ocean.model),
+    )
+end
 
 @testset "Restart initialization matches checkpointed state" begin
-    @test cs_two_steps_restart_init.tspan[1] == cs_two_steps1.tspan[2]
+    @test cs_restart_720.tspan[1] == cs_original.t[]
+    @test compare(
+        cs_original.model_sims.atmos_sim.integrator.u,
+        cs_restart_720.model_sims.atmos_sim.integrator.u,
+    )
+    test_surfaces_match(cs_original, cs_restart_720)
+end
 
-    # Compare prognostic states after restart initialization (including coupler flux init)
-    # to the end-of-run state from the pre-restart segment (the checkpointed step).
-    @test compare(
-        cs_two_steps1.model_sims.atmos_sim.integrator.u,
-        cs_two_steps_restart_init.model_sims.atmos_sim.integrator.u,
-    )
-    @test compare(
-        cs_two_steps1.model_sims.land_sim.integrator.u,
-        cs_two_steps_restart_init.model_sims.land_sim.integrator.u,
-    )
-    # Ice/ocean: compare prognostic Fields only. Walking the full model hits
-    # reconstructed grid/cache internals (not restored from JLD2) and is not a
-    # meaningful restart check. `compare_cmip.jl` compares Field data via `parent`.
-    @test compare(
-        OC.prognostic_fields(cs_two_steps1.model_sims.ice_sim.ice.model),
-        OC.prognostic_fields(cs_two_steps_restart_init.model_sims.ice_sim.ice.model),
-    )
-    @test compare(
-        OC.prognostic_fields(cs_two_steps1.model_sims.ocean_sim.ocean.model),
-        OC.prognostic_fields(cs_two_steps_restart_init.model_sims.ocean_sim.ocean.model),
-    )
+println("Advancing to 1080 s")
+step!(cs_original)
+step!(cs_restart_720)
+
+println("Restarting from the checkpoint at 1080 s")
+restart_1080 = deepcopy(restart_720)
+restart_1080["restart_t"] = 1080
+restart_1080["job_id"] = "restart_1080"
+cs_restart_1080 = Interfacer.CoupledSimulation(restart_1080)
+
+println("Advancing to 1440 s")
+foreach(step!, (cs_original, cs_restart_720, cs_restart_1080))
+
+# The atmosphere is not compared because it sees the ocean and sea-ice surface temperatures
+# through a GPU regridding that does not sum in a fixed order.
+@testset "Restarted runs match the original run" begin
+    test_surfaces_match(cs_original, cs_restart_720)
+    test_surfaces_match(cs_original, cs_restart_1080)
 end

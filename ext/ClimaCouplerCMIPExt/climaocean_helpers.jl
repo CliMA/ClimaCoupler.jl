@@ -300,6 +300,45 @@ function Interfacer.will_step(
 end
 
 """
+    Checkpointer.get_model_cache(sim)
+
+The fields the coupler writes into `sim` that carry over into the next coupling step: the
+fluxes pushed for the model's next step, the running sums of a surface that steps less
+often than the coupler, and the ocean–sea ice interface temperature read by the next
+skin-temperature solve.
+"""
+function Checkpointer.get_model_cache(sim::OceananigansSimulation)
+    (; velocities, tracers) = sim.ocean.model
+    fs = sim.remapping.ocean_flux_state
+    return (;
+        surface_fluxes = map(
+            surface_flux,
+            (; velocities.u, velocities.v, tracers.T, tracers.S),
+        ),
+        accumulators = isnothing(fs) ? nothing : exchange_accumulators(fs),
+    )
+end
+
+function Checkpointer.get_model_cache(sim::ClimaSeaIceSimulation)
+    model = sim.ice.model
+    is = sim.remapping.ice_flux_state
+    return (;
+        model.external_heat_fluxes,
+        model.snowfall,
+        top_stress = model.dynamics.external_momentum_stresses.top,
+        interface_temperature = sim.ocean_ice_interface.temperature,
+        sim.skin_accumulator,
+        accumulators = isnothing(is) ? nothing : exchange_accumulators(is.fluxes),
+    )
+end
+
+exchange_accumulators(fs) =
+    (; fs.acc_F_sh, fs.acc_F_lh, fs.acc_F_moisture, fs.acc_F_τu, fs.acc_F_τv, fs.n_acc)
+
+Checkpointer.get_cache_ignore(::Union{OceananigansSimulation, ClimaSeaIceSimulation}) =
+    Set{Symbol}()
+
+"""
     Checkpointer.checkpoint_model_state(sim, comms_ctx, t, prev_checkpoint_t; output_dir)
 
 Save the state of an Oceananigans-backed simulation to a JLD2 file at time `t`
@@ -343,21 +382,5 @@ function Checkpointer.restart_model_state!(
     jld2_file = replace(input_file, ".hdf5" => ".jld2")
     ispath(jld2_file) || error("Oceananigans checkpoint file not found: $jld2_file")
     OC.set!(get_oc_sim(sim); checkpoint = jld2_file)
-    return nothing
-end
-
-"""
-    Checkpointer.restart_model_cache!(sim, input_file, comms_ctx)
-
-No-op for Oceananigans-backed simulations. All necessary state is restored via
-`restart_model_state!`; there is no separate cache to restore.
-"""
-function Checkpointer.restart_model_cache!(
-    sim::Union{OceananigansSimulation, ClimaSeaIceSimulation},
-    input_file,
-    comms_ctx,
-)
-    @warn "$(nameof(sim)) does not support restoring the model cache from a checkpoint. " *
-          "The simulation cache will not be restored."
     return nothing
 end

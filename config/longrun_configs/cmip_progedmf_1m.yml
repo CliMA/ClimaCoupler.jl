@@ -4,7 +4,6 @@ atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
 checkpoint_dt: "30days"
 coupler_diagnostics_period: "30days"
 coupler_diagnostics_reduction: "average"
-coupler_toml: ["toml/amip_progedmf_1m.toml"]
 dt_atmos: "120secs"
 dt_cloud_fraction: "1hours"
 dt_cpl: "120secs"

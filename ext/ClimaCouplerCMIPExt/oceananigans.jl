@@ -608,10 +608,10 @@ NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::ITime)
     return nothing
 end
 
-# Fill the halos of the freshwater flux and the barotropic potential, and recompute halos,
-# tendencies, and diagnostics from the temperature the ocean–sea ice fluxes adjusted since
-# the last step.
+# Zero the freshwater flux on dry columns, fill its halos and those of the barotropic
+# potential, and recompute the ocean's halos, tendencies, and diagnostics from its state.
 function prepare_ocean_step!(sim::OceananigansSimulation)
+    OC.ImmersedBoundaries.mask_immersed_field!(sim.surface_forcing.η)
     OC.fill_halo_regions!(sim.surface_forcing.η)
     OC.fill_halo_regions!(sim.surface_forcing.barotropic_potential)
     OC.TimeSteppers.update_state!(sim.ocean.model)

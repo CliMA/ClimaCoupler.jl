@@ -4,6 +4,35 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Restarted CMIP runs match uninterrupted runs
+The Oceananigans ocean and ClimaSeaIce checkpoint a cache with the forcing the coupler writes for
+their next step, the running flux sums on the exchange grid, and the ocean–sea ice interface
+temperature, so a CMIP restart with `restart_cache = true` continues the run it restarts from.
+  - The coupler calls `update_state!` before the ocean steps. The ocean–sea ice fluxes set
+    freezing ocean temperatures to the freezing point after the ocean's last `update_state!`, so
+    the first stage of the next step used halos, pressure, closure diffusivities, and momentum
+    tendencies from before that change. Results change where frazil ice forms.
+  - **Breaking:** CMIP checkpoints written before this change cannot be restored with
+    `restart_cache = true`.
+
+#### Restarts without the cache recompute the atmosphere's precomputed quantities
+A restart with `restart_cache = false` restored the atmosphere's prognostic state but kept the
+precomputed quantities (e.g., temperature and wind) of the initial condition, which the initial
+exchange and the first diagnostics then used. They are now recomputed from the restored state.
+
+#### Prescribed-ocean albedo parameters from the coupled parameter dictionary
+`PrescribedOceanSimulation` reads `ocean_subsurface_reflectance` and `water_refractive_index`
+from `coupled_param_dict` and stores them in its cache, and `Interfacer.set_albedos!` builds
+`ClimaAtmos.RegressionFunctionAlbedo` from them. Before, the albedo model used its built-in
+defaults and ignored these parameters. The ClimaParams defaults (`0.0` and `1.34`) equal the
+built-in ones, so results do not change unless a parameter file overrides them.
+ClimaParams defines `ocean_subsurface_reflectance` from version 1.3.9, so the compat entries
+require ClimaParams 1.3.9.
+
+`PrescribedOceanSimulation` also stores the insolation parameters from `coupled_param_dict`,
+which the atmosphere already uses, instead of building ClimaParams defaults at every call, and
+`Interfacer.set_albedos!` updates the albedos in place without allocating.
+
 #### Hemisphere-symmetric pack and MIZ sea-ice albedo
 Updated prescribed sea-ice broadband albedo to apply the hemisphere-symmetric
 pack and marginal-ice-zone (MIZ) concentration ramp unconditionally in both

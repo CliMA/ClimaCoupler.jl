@@ -389,6 +389,38 @@ function integral(field::AbstractArray)
 end
 
 """
+    local_integral!(dest, field)
+
+Write the integral of `field` over the part of the domain owned by this process
+into `dest`, a one-element array on the same device as `field`. The quadrature
+weights are the same as in [`integral`](@ref).
+
+Unlike [`integral`](@ref), the result stays on the device and is not reduced
+across processes, so on a GPU this queues kernels without waiting for them.
+Follow with `ClimaComms.allreduce!` for the global integral on more than one
+process.
+
+`field` is overwritten with the weighted integrand.
+"""
+function local_integral!(dest, field::CC.Fields.Field)
+    FT = eltype(field)
+    WJ = CC.Fields.local_geometry_field(axes(field)).WJ
+    grid = CC.Spaces.grid(axes(field))
+    # Level spaces carry the 3D Jacobian, so divide out Δz as `integral` does
+    # (ClimaCore #1578).
+    if axes(field) isa CC.Spaces.SpectralElementSpace2D && grid isa CC.Grids.LevelGrid
+        scale = grid.level isa CC.Utilities.PlusHalf ? FT(2) : FT(1)
+        Δz = CC.Fields.Δz_field(field)
+        @. field *= WJ / Δz * scale
+    else
+        @. field *= WJ
+    end
+    data = parent(field)
+    sum!(reshape(dest, ntuple(_ -> 1, ndims(data))), data)
+    return dest
+end
+
+"""
     _column_boundary_space(::Type{FT}, latlon, comms_ctx) where {FT}
 
 Create a `PointSpace` with lat/long coordinates for use as a single-column

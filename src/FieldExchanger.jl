@@ -573,11 +573,25 @@ function import_runoff!(csf, model_sims)
     isnothing(runoff) && return nothing
 
     land_fraction = csf.land_area_fraction
-    Interfacer.remap!(csf.scalar_temp1, runoff)
-    @. csf.scalar_temp1 *= land_fraction
-    @. csf.scalar_temp2 = 1 - land_fraction
-    csf.F_runoff .=
-        -Utilities.integral(csf.scalar_temp1) / Utilities.integral(csf.scalar_temp2)
+    land_runoff = csf.scalar_temp1
+    ocean_area = csf.scalar_temp2
+    Interfacer.remap!(land_runoff, runoff)
+    @. land_runoff *= land_fraction
+    @. ocean_area = 1 - land_fraction
+
+    # Both integrals stay on the device, so this step does not wait for queued
+    # GPU work (scalar reductions here made the host wait every coupling step).
+    sums = similar(parent(land_runoff), 2)
+    Utilities.local_integral!(view(sums, 1:1), land_runoff)
+    Utilities.local_integral!(view(sums, 2:2), ocean_area)
+    comms_ctx = ClimaComms.context(axes(land_runoff))
+    if !(comms_ctx isa ClimaComms.SingletonCommsContext)
+        # One collective for both integrals, through host memory.
+        host_sums = Array(sums)
+        ClimaComms.allreduce!(comms_ctx, host_sums, +)
+        copyto!(sums, host_sums)
+    end
+    parent(csf.F_runoff) .= .-view(sums, 1:1) ./ view(sums, 2:2)
     return nothing
 end
 

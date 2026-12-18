@@ -105,5 +105,20 @@ for FT in (Float32, Float64)
             rtol = 1e-5,
         )
         @test Utilities.integral(ones(space3d)) == sum(ones(space3d))
+
+        # `local_integral!` matches `integral` on a single process, for a 2D space
+        # and for center and face levels of a 3D space
+        space3d_face = CC.Spaces.face_space(space3d)
+        coords2d = CC.Fields.coordinate_field(space2d)
+        for field in (
+            @.(1 + sind(coords2d.lat)),
+            CC.Fields.level(ones(space3d), 1),
+            CC.Fields.level(ones(space3d_face), CC.Utilities.half),
+        )
+            expected = Utilities.integral(field)
+            dest = similar(parent(field), 1)
+            Utilities.local_integral!(dest, copy(field))
+            @test only(Array(dest)) ≈ expected rtol = 1e-5
+        end
     end
 end

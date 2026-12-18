@@ -297,6 +297,10 @@ function argparse_settings()
         help = "Boolean flag indicating whether, with several MPI processes, the ocean, the sea ice and the intersection grid live on the root process only, with the coupler fields gathered to it each coupling step. Requires use_intersection_grid. [`false` (default), `true`]"
         arg_type = Bool
         default = false
+        "--ocean_ranks"
+        help = "Number of MPI processes that run only the ocean and sea ice (and the exchange grid), split from the processes that run only the atmosphere and land. `0` (default) runs every component on every process. Requires use_intersection_grid and the Oceananigans ocean; the atmosphere gets the remaining processes."
+        arg_type = Int
+        default = 0
         "--sst_adjustment"
         help = "Adjustment to add to prescribed SST after conversion to Kelvin (default: 0.0)"
         arg_type = Float64

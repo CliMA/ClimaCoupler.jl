@@ -1,0 +1,46 @@
+# The quarter-degree scaling case (cmip_coarse_quarter_deg_orca.yml) with a 30-element
+# atmosphere (h_elem 30, about 110 km). With physics substepping (dt_physics_substep 90 s,
+# dt_microphysics_substep 180 s, the ClimaAtmos defaults) the outer atmosphere step is
+# 180 s, the value ClimaAtmos uses at h_elem 30 (config/common_configs/numerics_sphere_he30ze79.yml).
+# The coupling, ocean and sea-ice steps are 360 s, so the ocean steps every coupling step.
+# Diagnostics, checkpoints, and the RMSE check are disabled to time the model alone.
+#
+# Runs on any number of processes. For the component split, pass --ocean_ranks N
+# (see scaling_cmip_split.sh); it is not set here, so the same file also runs with
+# every component on every process.
+FLOAT_TYPE: "Float32"
+albedo_model: "CouplerAlbedo"
+atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
+h_elem: 30
+checkpoint_dt: "never"
+coupler_toml: ["toml/amip_progedmf_1m.toml"]
+dt_atmos: "180secs"
+dt_cloud_fraction: "1hours"
+dt_cpl: "360secs"
+dt_land: "120secs"
+dt_ocean: "360secs"
+dt_rad: "1hours"
+dt_seaice: "360secs"
+energy_check: false
+ice_model: "clima_seaice"
+insolation: "timevarying"
+land_model: "integrated"
+land_spun_up_ic: false
+mode_name: "cmip"
+ocean_diagnostic_interval: "never"
+ocean_float_type: "Float32"
+ocean_grid: "quarter_deg_orca"
+ocean_model: "oceananigans"
+output_default_diagnostics: false
+seaice_diagnostic_interval: "never"
+start_date: "20100101"
+step_concurrently: true
+surface_setup: "PrescribedSurface"
+t_end: "30days"
+topo_smoothing: true
+topography: "Earth"
+use_coupler_diagnostics: false
+use_intersection_grid: true
+use_itime: true
+use_land_diagnostics: false
+walltime_debug: true

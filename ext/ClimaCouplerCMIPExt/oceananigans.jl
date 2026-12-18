@@ -196,6 +196,10 @@ dispatch in coupling.
 - `dt`: Time step (default: `1800.0` seconds, or 30 minutes)
 - `comms_ctx`: Communication context; with several processes the ocean is split into one latitude slab per process (default: `ClimaComms.context()`)
 - `exchange_on_root`: Whether, with several processes, the ocean and the exchange grid live on the root rank only (default: `false`)
+- `component_groups`: With the component split (`ocean_ranks > 0`), the process groups (a
+  `ClimaCoupler.ComponentGroups.ComponentGroupInfo`): the ocean is built on the ocean group only,
+  split over its processes, and `comms_ctx` and `boundary_space` are this process's group's
+  (default: `nothing`)
 - `FT_ocean`: Float type for the ocean simulation (default: `Float64`)
 - `coupled_param_dict`: Coupled parameter dictionary (default: created from `ClimaParams.create_toml_dict(FT)`)
 - `ocean_diagnostic_interval`: Interval for ocean surface diagnostics (default: `"1days"`);
@@ -216,6 +220,7 @@ function OceananigansSimulation(
     ocean_grid = :one_deg_tripolar,
     use_intersection_grid = true,
     exchange_on_root = false,
+    component_groups = nothing,
     depth = 5500,
     Nz = 60,
     dt = 1800.0, # 30 minutes
@@ -229,13 +234,20 @@ function OceananigansSimulation(
 ) where {FT}
     device_arch = comms_ctx.device isa ClimaComms.CUDADevice ? OC.GPU() : OC.CPU()
     nprocs = ClimaComms.nprocs(comms_ctx)
+    split = !isnothing(component_groups)
     # On one process the exchange is on the root already
-    exchange_on_root = exchange_on_root && nprocs > 1
+    exchange_on_root = !split && exchange_on_root && nprocs > 1
     exchange_on_root &&
         !use_intersection_grid &&
         error("exchange_on_root needs use_intersection_grid: true")
+    split && !use_intersection_grid && error("ocean_ranks needs use_intersection_grid: true")
+    # Whether this process holds (a slab of) the ocean
+    has_ocean =
+        split ? ComponentGroups.is_ocean_rank(component_groups) :
+        !(exchange_on_root && !ClimaComms.iamroot(comms_ctx))
+    # With the split, `comms_ctx` is the group's, so the ocean is split over the ocean group
     arch =
-        nprocs == 1 || exchange_on_root ? device_arch :
+        !has_ocean || nprocs == 1 || exchange_on_root ? device_arch :
         OC.Distributed(
             device_arch;
             partition = OC.Partition(1, nprocs),
@@ -283,7 +295,7 @@ function OceananigansSimulation(
         coare3_roughness_params,
     )
 
-    if exchange_on_root && !ClimaComms.iamroot(comms_ctx)
+    if !has_ocean
         ocean = grid = ice_concentration = nothing
     else
         # Only the root builds the ocean under exchange_on_root, so it fetches artifacts alone
@@ -314,6 +326,7 @@ function OceananigansSimulation(
 
     # Construct the remapper object and allocate scratch space
     remapping =
+        split ? construct_split_remapper(grid, boundary_space, component_groups) :
         exchange_on_root ? construct_root_remapper(grid, boundary_space) :
         construct_remapper(grid, boundary_space; use_intersection_grid)
 

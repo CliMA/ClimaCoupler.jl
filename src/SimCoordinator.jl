@@ -33,6 +33,7 @@ import ..Input
 import ..Utilities
 import ..Utilities: @timed_log
 import ..Checkpointer
+import ..ComponentGroups
 import ..SimOutput
 
 export run!, step!, setup_and_run
@@ -204,6 +205,8 @@ each rank (one line per rank, in GiB) to text files in the `artifacts` directory
 began (see the `precompile` flag in [run!](@ref)).
 """
 function save_sypd_walltime_to_disk(cs, walltime, t_timed_start = cs.tspan[begin])
+    # With the component split, the atmosphere group writes these files
+    ComponentGroups.writes_run_artifacts() || return nothing
     comms_ctx = ClimaComms.context(cs)
     max_rss_gib = ClimaComms.gather(comms_ctx, [Sys.maxrss() / 2^30])
     if ClimaComms.iamroot(comms_ctx)
@@ -304,7 +307,12 @@ function Interfacer.CoupledSimulation(config_dict::AbstractDict)
 end
 
 function _build_coupled_simulation(config_dict::AbstractDict)
-    comms_ctx = Utilities.get_comms_context(config_dict)
+    world_ctx = Utilities.get_comms_context(config_dict)
+    # With `ocean_ranks > 0` the processes split into an atmosphere/land group and an
+    # ocean/sea-ice group, and `comms_ctx` is the context of this process's group
+    groups = ComponentGroups.setup(world_ctx, config_dict)
+    comms_ctx = isnothing(groups) ? world_ctx : groups.context
+    on_atmos_group = isnothing(groups) || ComponentGroups.is_atmos_rank(groups)
 
     # The restart options can be set after `get_coupler_config_dict`, so `t_start` must be
     # updated here; otherwise the restarted simulation starts at the original `t_start`
@@ -388,9 +396,10 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     coupled_param_dict = build_coupled_param_dict(FT, default_files, parameter_files)
     thermo_params = TDP.ThermodynamicsParameters(coupled_param_dict)
 
+    # Set up once for all processes, so the two groups share one output directory
     dir_paths = Utilities.setup_output_dirs(
         output_dir_root = output_dir_root,
-        comms_ctx = comms_ctx,
+        comms_ctx = world_ctx,
     )
 
     Random.seed!(random_seed)
@@ -414,13 +423,15 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     returns a `AbstractComponentSimulation` object (see `Interfacer` docs for more details).
     =#
 
-    atmos_sim = @timed_log "Initialized atmosphere simulation" Interfacer.AtmosSimulation(
-        Val(:climaatmos);
-        config_dict,
-        atmos_output_dir = dir_paths.atmos_output_dir,
-        coupled_param_dict,
-        comms_ctx,
-    )
+    atmos_sim = boundary_space = surface_elevation = atmos_h = initial_T = nothing
+    if on_atmos_group
+        atmos_sim = @timed_log "Initialized atmosphere simulation" Interfacer.AtmosSimulation(
+            Val(:climaatmos);
+            config_dict,
+            atmos_output_dir = dir_paths.atmos_output_dir,
+            coupled_param_dict,
+            comms_ctx,
+        )
 
     #=
     ### Boundary Space
@@ -428,14 +439,31 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     For column mode, this is a 1D PointSpace with lat/long coordinates.
     For global mode, this is the atmosphere's horizontal surface space.
     =#
-    (; boundary_space, surface_elevation, atmos_h, initial_T) =
-        @timed_log "Created boundary space and surface fields" boundary_fields(
-            FT,
-            domain_type,
-            atmos_sim,
-            comms_ctx,
-            column_latlon,
+        (; boundary_space, surface_elevation, atmos_h, initial_T) =
+            @timed_log "Created boundary space and surface fields" boundary_fields(
+                FT,
+                domain_type,
+                atmos_sim,
+                comms_ctx,
+                column_latlon,
+            )
+    end
+    if !isnothing(groups)
+        # The ocean group builds the same boundary space over its own processes, and
+        # stands in for the atmosphere with its surface-flux parameters
+        boundary_space = ComponentGroups.group_boundary_space(groups, boundary_space)
+        surface_fluxes_params = ComponentGroups.bcast_from_atmos_root(
+            groups,
+            ClimaComms.iamroot(world_ctx) ? FluxCalculator.get_surface_params(atmos_sim) :
+            nothing,
         )
+        on_atmos_group || (
+            atmos_sim = ComponentGroups.RemoteAtmosSimulation(
+                Float64(float(component_dt_dict["dt_atmos"])),
+                surface_fluxes_params,
+            )
+        )
+    end
 
     land_fraction = @timed_log "Computed land fraction" Input.get_land_fraction(
         boundary_space,
@@ -467,29 +495,37 @@ function _build_coupled_simulation(config_dict::AbstractDict)
             )
     end
 
-    land_sim = @timed_log "Initialized land simulation" Interfacer.LandSimulation(
-        FT,
-        land_model;
-        dt = component_dt_dict["dt_land"],
-        tspan,
-        start_date,
-        output_dir = dir_paths.land_output_dir,
-        area_fraction = land_fraction,
-        surface_space = boundary_space,
-        atmos_h,
-        initial_T,
-        use_land_diagnostics,
-        land_diagnostics_period,
-        land_diagnostics_reduction,
-        coupled_param_dict,
-        albedo_type = bucket_albedo_type,
-        bucket_initial_condition,
-        era5_albedo_file_path = albedo_path,
-        land_spun_up_ic,
-        era5_initial_condition_dir,
-        lai_source,
-        dt_drivers = ITime(Utilities.time_to_seconds(config_dict["dt_rad"])),
-    )
+    land_sim = if on_atmos_group
+        @timed_log "Initialized land simulation" Interfacer.LandSimulation(
+            FT,
+            land_model;
+            dt = component_dt_dict["dt_land"],
+            tspan,
+            start_date,
+            output_dir = dir_paths.land_output_dir,
+            area_fraction = land_fraction,
+            surface_space = boundary_space,
+            atmos_h,
+            initial_T,
+            use_land_diagnostics,
+            land_diagnostics_period,
+            land_diagnostics_reduction,
+            coupled_param_dict,
+            albedo_type = bucket_albedo_type,
+            bucket_initial_condition,
+            era5_albedo_file_path = albedo_path,
+            land_spun_up_ic,
+            era5_initial_condition_dir,
+            lai_source,
+            dt_drivers = ITime(Utilities.time_to_seconds(config_dict["dt_rad"])),
+        )
+    else
+        # The land runs on the atmosphere group; this stand-in keeps its area fraction
+        ComponentGroups.RemoteLandSimulation(
+            Float64(float(component_dt_dict["dt_land"])),
+            copy(land_fraction),
+        )
+    end
 
     ocean_sim = @timed_log "Initialized ocean simulation" Interfacer.OceanSimulation(
         FT,
@@ -510,6 +546,8 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         exchange_on_root,
         sst_path,
         sst_adjustment,
+        # Only passed with the component split, so other ocean models never see it
+        (isnothing(groups) ? (;) : (; component_groups = groups))...,
         saveat,
         evolving = evolving_ocean,
         ocean_diagnostic_interval,
@@ -568,6 +606,13 @@ function _build_coupled_simulation(config_dict::AbstractDict)
             :T_2m,
             :q_2m,
         ]),
+    )
+
+    # The ocean group's stand-ins add no coupler fields; both groups use the
+    # atmosphere group's list, so they hold the same coupler fields
+    isnothing(groups) || (
+        coupler_field_names =
+            ComponentGroups.bcast_from_atmos_root(groups, coupler_field_names)
     )
 
     coupler_fields = @timed_log "Initialized coupler fields" Interfacer.init_coupler_fields(
@@ -634,6 +679,10 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     # checkpoint
     # Schedules are seeded with t_start so that a restarted simulation stays on
     # the same calendar boundaries as the original run (see calendar_dt_schedule).
+    if !isnothing(groups) && checkpoint_dt != "never"
+        @warn "Checkpoints are not supported with ocean_ranks yet; not checkpointing"
+        checkpoint_dt = "never"
+    end
     schedule_checkpoint =
         checkpoint_dt == "never" ? TimeManager.NeverSchedule() :
         TimeManager.calendar_dt_schedule(checkpoint_dt, start_date, t_start)
@@ -676,6 +725,10 @@ function _build_coupled_simulation(config_dict::AbstractDict)
     end
 
     ## Coupler diagnostics
+    if use_coupler_diagnostics && !isnothing(groups)
+        @warn "Coupler diagnostics are not supported with ocean_ranks yet; disabling them"
+        use_coupler_diagnostics = false
+    end
     if use_coupler_diagnostics
         @info "Using default coupler diagnostics"
         diags_handler = @timed_log "Set up coupler diagnostics" SimOutput.diagnostics_setup(
@@ -719,6 +772,9 @@ function _build_coupled_simulation(config_dict::AbstractDict)
         isnothing(restart_dir) && (restart_dir = dir_paths.checkpoints_dir)
     end
     should_restart = !isnothing(restart_t) && !isnothing(restart_dir)
+    should_restart &&
+        !isnothing(groups) &&
+        error("Restarts are not supported with ocean_ranks yet")
     should_restart && @timed_log "Restarted from checkpoint" Checkpointer.restart!(
         cs,
         restart_dir,

@@ -37,6 +37,8 @@ Gather the coupler field `csf.name` into `remapping.exchange_fields.name` on the
 root rank.
 """
 function gather_to_root!(remapping, csf, name::Symbol)
+    # With the component split, the "root" is the ocean group (see component_split.jl)
+    hasproperty(remapping, :transfer) && return transfer_to_ocean_group!(remapping, csf, name)
     staging = remapping.local_scratch
     staging .= getproperty(csf, name)
     context = ClimaComms.context(axes(staging))
@@ -60,6 +62,8 @@ Scatter `remapping.exchange_fields.name` from the root rank into the
 boundary-space `field`.
 """
 function scatter_from_root!(field, remapping, name::Symbol)
+    hasproperty(remapping, :transfer) &&
+        return transfer_to_atmos_group!(field, remapping, name)
     staging = remapping.local_scratch
     context = ClimaComms.context(axes(staging))
     sendbuf = if ClimaComms.iamroot(context)

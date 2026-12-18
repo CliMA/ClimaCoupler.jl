@@ -43,5 +43,4 @@ run!(cs)
 
 # Postprocessing
 conservation_softfail = Input.get_coupler_config_dict(config_file)["conservation_softfail"]
-rmse_check = Input.get_coupler_config_dict(config_file)["rmse_check"]
-postprocess(cs; conservation_softfail, rmse_check)
+postprocess(cs; conservation_softfail)

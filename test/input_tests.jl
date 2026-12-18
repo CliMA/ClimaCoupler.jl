@@ -90,7 +90,6 @@ end
         "evolving_ocean" => true,
         "energy_check" => false,
         "conservation_softfail" => false,
-        "rmse_check" => false,
         "coupler_output_dir" => "test_output",
         "land_model" => "bucket",
         "land_spun_up_ic" => true,

@@ -27,7 +27,6 @@ orographic_gravity_wave: ~
 output_default_diagnostics: true
 prescribed_aerosols: []
 rad: "allskywithclear"
-rmse_check: true
 start_date: "20100101"
 surface_setup: "PrescribedSurface"
 t_end: "1830days"

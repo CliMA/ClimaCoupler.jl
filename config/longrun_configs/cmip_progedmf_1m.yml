@@ -30,7 +30,6 @@ ocean_grid: "orca"
 ocean_diagnostic_interval: "30days"
 ocean_diagnostic_mode: "average"
 output_default_diagnostics: true
-rmse_check: true
 seaice_diagnostic_interval: "30days"
 seaice_diagnostic_mode: "average"
 start_date: "20100101"

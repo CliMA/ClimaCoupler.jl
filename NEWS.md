@@ -206,6 +206,15 @@ longer restart the checkpointed state at the original `t_start`. `Checkpointer.r
 the coupled simulation does not start at the checkpoint time. Non-`ITime` runs with a prescribed
 ocean no longer error with `UndefVarError: Dates`.
 
+#### RMSE check removed
+The `rmse_check` option, the `rmse_check` keyword of `postprocess`, and
+`SimOutput.test_rmse_thresholds` and `SimOutput.get_rmse_thresholds` are removed. The check
+only logged whether each RMSE was below its threshold and never failed a run. The RMSEs of
+each run are in `leaderboard_rmse.csv` among the run's artifacts. A config file that still
+sets `rmse_check` is accepted, and the key is ignored.
+  - **Breaking:** calls to `postprocess` with `rmse_check`, and to `test_rmse_thresholds` or
+    `get_rmse_thresholds`, fail.
+
 v0.3.0
 -------
 

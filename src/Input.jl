@@ -187,17 +187,13 @@ function argparse_settings()
         help = "Boolean flag indicating whether to use a dynamic slab ocean model, as opposed to constant surface temperatures [`true` (default), `false`]"
         arg_type = Bool
         default = true
-        # Conservation and RMSE check information
+        # Conservation information
         "--energy_check"
         help = "Boolean flag indicating whether to check energy conservation [`false` (default), `true`]"
         arg_type = Bool
         default = false
         "--conservation_softfail"
         help = "Boolean flag indicating whether to soft fail on conservation errors [`false` (default), `true`]"
-        arg_type = Bool
-        default = false
-        "--rmse_check"
-        help = "Boolean flag indicating whether to check RMSE of some physical fields [`false` (default), `true`]"
         arg_type = Bool
         default = false
         # Output information
@@ -596,7 +592,6 @@ function get_coupler_args(config_dict::Dict)
     # Conservation information
     energy_check = config_dict["energy_check"]
     conservation_softfail = config_dict["conservation_softfail"]
-    rmse_check = config_dict["rmse_check"]
 
     # Output information
     output_dir_root = joinpath(config_dict["coupler_output_dir"], job_id)
@@ -700,7 +695,6 @@ function get_coupler_args(config_dict::Dict)
         evolving_ocean,
         energy_check,
         conservation_softfail,
-        rmse_check,
         output_dir_root,
         land_model,
         land_spun_up_ic,

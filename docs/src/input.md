@@ -162,7 +162,6 @@ specific timesteps should be specified, rather than only `dt`.
 |----------|------|---------|---------------|-------------|
 | `--energy_check` | Bool | `false` | `true`, `false` | Whether to check energy conservation |
 | `--conservation_softfail` | Bool | `false` | `true`, `false` | Whether to soft fail on conservation errors |
-| `--rmse_check` | Bool | `false` | `true`, `false` | Whether to check RMSE of some physical fields |
 
 #### ClimaAtmos specific
 

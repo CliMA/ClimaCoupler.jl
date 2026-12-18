@@ -177,7 +177,7 @@ struct RemoteAtmosSimulation{SFP} <: Interfacer.AbstractAtmosSimulation
     surface_fluxes_params::SFP
 end
 
-Interfacer.step!(::RemoteAtmosSimulation, t) = nothing
+Interfacer.step!(::RemoteAtmosSimulation, t::Union{Float64, Interfacer.ITime}) = nothing
 Interfacer.sim_dt(sim::RemoteAtmosSimulation) = sim.dt
 Interfacer.get_field!(target_field, ::RemoteAtmosSimulation, ::Val) = nothing
 Interfacer.progress(::RemoteAtmosSimulation, cs) = nothing
@@ -196,7 +196,7 @@ struct RemoteLandSimulation{A} <: Interfacer.AbstractImplicitFluxSimulation
     area_fraction::A
 end
 
-Interfacer.step!(::RemoteLandSimulation, t) = nothing
+Interfacer.step!(::RemoteLandSimulation, t::Union{Float64, Interfacer.ITime}) = nothing
 Interfacer.sim_dt(sim::RemoteLandSimulation) = sim.dt
 Interfacer.progress(::RemoteLandSimulation, cs) = nothing
 Interfacer.get_field(sim::RemoteLandSimulation, ::Val{:area_fraction}) = sim.area_fraction

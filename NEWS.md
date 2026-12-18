@@ -4,6 +4,9 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+v0.4.0
+-------
+
 #### Restarted CMIP runs match uninterrupted runs
 The Oceananigans ocean and ClimaSeaIce checkpoint a cache with the forcing the coupler writes for
 their next step, the running flux sums on the exchange grid, and the ocean–sea ice interface

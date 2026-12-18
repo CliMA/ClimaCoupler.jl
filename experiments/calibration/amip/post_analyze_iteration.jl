@@ -1,3 +1,6 @@
+import CairoMakie
+import GeoMakie
+
 bias_plot_extrema = Dict(
     "tas" => (-6, 6),
     "tas - ta" => (-6, 6),
@@ -16,14 +19,19 @@ bias_plot_extrema = Dict(
 )
 
 """
-    plot_bias_weekly(ekp, simdir, iteration; output_dir)
+    plot_bias_weekly(ekp, simdir, iteration, config; output_dir)
 
-Plot bias maps comparing simulation output to ERA5 observations for all variables in
-`CALIBRATE_CONFIG.observables`. ERA5 vars are reconstructed from the EKP observation
-object.
+Plot bias maps comparing simulation output to observations for all variables in
+`config.observables`, reconstructed from the EKP observation object.
 """
-function plot_bias_weekly(ekp, simdir, iteration; output_dir = simdir.simulation_path)
-    (; observables, sample_date_ranges) = CALIBRATE_CONFIG
+function plot_bias_weekly(
+    ekp,
+    simdir,
+    iteration,
+    config;
+    output_dir = simdir.simulation_path,
+)
+    (; observables, sample_date_ranges) = config
     short_names = [o.name for o in observables]
     sample_date_range = sample_date_ranges[iteration]
     calib_start, _ = sample_date_range
@@ -35,11 +43,13 @@ function plot_bias_weekly(ekp, simdir, iteration; output_dir = simdir.simulation
     era5_vars =
         mapreduce(ClimaCalibrate.ObservationRecipe.reconstruct_vars, vcat, minibatch_obs)
 
-    sim_vars = load_and_preprocess_vars(simdir, short_names, CALIBRATE_CONFIG)
+    sim_vars = load_and_preprocess_vars(simdir, short_names, config, sample_date_range)
 
     # Match sim_vars with era5_vars by short_name
     var_pairs = []
     for sim_var in sim_vars
+        (ClimaAnalysis.has_longitude(sim_var) && ClimaAnalysis.has_latitude(sim_var)) ||
+            continue
         sn = ClimaAnalysis.short_name(sim_var)
         era5_idx = findfirst(v -> ClimaAnalysis.short_name(v) == sn, era5_vars)
         if !isnothing(era5_idx)
@@ -176,7 +186,7 @@ function ClimaCalibrate.analyze_iteration(
     simdir_path = joinpath(member_path, job_id, "output_active")
     guard("Bias plotting") do
         simdir = ClimaAnalysis.SimDir(simdir_path)
-        plot_bias_weekly(ekp, simdir, iteration; output_dir = plot_output_path)
+        plot_bias_weekly(ekp, simdir, iteration, config; output_dir = plot_output_path)
     end
 
     @info "Ensemble spread: $(scalar_spread(ekp))"

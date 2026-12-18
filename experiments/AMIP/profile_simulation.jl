@@ -38,7 +38,9 @@ cs = CoupledSimulation(config_file)
 
 # Run two steps to trigger precompilation, then profile `profile_steps` steps
 step!(cs);
-step!(cs);
+for i in 1:20
+    step!(cs);
+end
 GC.gc()
 CUDA.@profile external = true begin
     for _ in 1:profile_steps

@@ -1,6 +1,7 @@
 using ClimaSeaIce.SeaIceThermodynamics.HeatBoundaryConditions:
     IceWaterThermalEquilibrium, PrescribedTemperature, get_tracer
 import ClimaComms
+import ClimaSeaIce.SeaIceThermodynamics: thermal_resistance
 import NVTX
 import SurfaceFluxes as SF
 import SurfaceFluxes.Parameters as SFP
@@ -130,16 +131,22 @@ function ClimaSeaIceSimulation(
     io_frazil_heat_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     io_salt_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     io_freshwater_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
+    io_freshwater_heat_content = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     x_momentum = OC.Field{OC.Face, OC.Center, Nothing}(grid)
     y_momentum = OC.Field{OC.Center, OC.Face, Nothing}(grid)
+    x_momentum_coefficient = OC.Field{OC.Face, OC.Center, Nothing}(grid)
+    y_momentum_coefficient = OC.Field{OC.Center, OC.Face, Nothing}(grid)
 
     ocean_ice_fluxes = (
         interface_heat = io_bottom_heat_flux,
         frazil_heat = io_frazil_heat_flux,
         salt = io_salt_flux,
         freshwater = io_freshwater_flux,
+        freshwater_heat_content = io_freshwater_heat_content,
         x_momentum = x_momentum,
         y_momentum = y_momentum,
+        x_momentum_coefficient = x_momentum_coefficient,
+        y_momentum_coefficient = y_momentum_coefficient,
     )
 
     # `compute_sea_ice_ocean_fluxes!` expects a NamedTuple containing fluxes,
@@ -242,22 +249,55 @@ Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:snow_thickness}) =
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:internal_temperature}) =
     sim.ocean_ice_interface.temperature + sim.ice_properties.C_to_K
 
-# TODO better values for roughness
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:roughness_model}) = :constant
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:roughness_buoyancy}) =
-    eltype(sim.ice.model)(5.8e-5)
+    eltype(sim.ice.model)(5e-5)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:roughness_momentum}) =
-    eltype(sim.ice.model)(5.8e-5)
+    eltype(sim.ice.model)(5e-4)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:emissivity}) =
     eltype(sim.ice.model)(1)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_direct_albedo}) =
-    eltype(sim.ice.model)(0.7)
+    sea_ice_albedo!(sim.remapping.scratch_field_oc3, sim)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_diffuse_albedo}) =
-    eltype(sim.ice.model)(0.7)
+    sea_ice_albedo!(sim.remapping.scratch_field_oc3, sim)
 
 top_thermodynamics(sim::ClimaSeaIceSimulation) =
     isnothing(sim.ice.model.snow_thermodynamics) ? sim.ice.model.ice_thermodynamics :
     sim.ice.model.snow_thermodynamics
+
+"""
+    sea_ice_albedo!(α, sim::ClimaSeaIceSimulation)
+
+Fill `α` with the broadband albedo of the sea-ice surface of the CCSM3 scheme (Briegleb et al.
+2004), and return it. Bare ice (0.54) and snow (0.83) darken by 0.075 and 0.10 as the surface
+warms through the last 1 °C below melting, ice thinner than 0.5 m blends into the ocean's 0.06,
+and snow thinner than 2 cm blends into the ice.
+"""
+function sea_ice_albedo!(α, sim::ClimaSeaIceSimulation)
+    model = sim.ice.model
+    grid = model.grid
+    arch = OC.Architectures.architecture(grid)
+    Tₛ = top_thermodynamics(sim).top_surface_temperature
+    hⁱ = model.ice_thickness
+    hˢ = model.snow_thickness
+    # All columns, dry ones included, since the result is remapped to the boundary space
+    columns = OC.Utils.KernelParameters(1:size(grid, 1), 1:size(grid, 2))
+    OC.Utils.launch!(arch, grid, columns, _sea_ice_albedo!, α, hⁱ, hˢ, Tₛ)
+    return α
+end
+
+@kernel function _sea_ice_albedo!(α, hⁱ, hˢ, Tₛ)
+    i, j = @index(Global, NTuple)
+    FT = eltype(α)
+    @inbounds begin
+        fT = clamp(Tₛ[i, j, 1] + 1, 0, 1)
+        αi = FT(0.54) - FT(0.075) * fT
+        αs = FT(0.83) - FT(0.1) * fT
+        αi = FT(0.06) + (αi - FT(0.06)) * clamp(hⁱ[i, j, 1] / FT(0.5), 0, 1)
+        fs = clamp(hˢ[i, j, 1] / FT(0.02), 0, 1)
+        α[i, j, 1] = fs * αs + (1 - fs) * αi
+    end
+end
 
 # Surface temperature from last timestep (Celsius → Kelvin)
 Interfacer.get_field(sim::ClimaSeaIceSimulation, ::Val{:surface_temperature}) =
@@ -304,21 +344,19 @@ function _compute_ice_boundary_fluxes!(
     # Sea ice parameters for `update_T_sfc_cb` (load into boundary-space scratch Fields first
     # to avoid GPU scalar indexing when building the closure)
 
-    # Conductive resistance of the column R = h_ice/k_ice + h_snow/k_snow [m² K W⁻¹].
-    # Snow and ice add in series; with no snow layer (or h_snow = 0) this reduces to h_ice/k_ice.
-    ice_heat_flux = sim.ice.model.ice_thermodynamics.internal_heat_flux
-    k_ice =
-        hasfield(typeof(ice_heat_flux), :conductivity) ? FT(ice_heat_flux.conductivity) :
-        convert(FT, 2) # default conductivity [W m⁻¹ K⁻¹]
+    # Conductive resistance of the ice and snow column, in series [m² K W⁻¹]
+    ice_conductive_flux = Ref(sim.ice.model.ice_thermodynamics.internal_heat_flux)
     Interfacer.get_field!(csf.scalar_temp1, sim, Val(:ice_thickness))
     R = csf.scalar_temp1
     snow_thermo = sim.ice.model.snow_thermodynamics
     if isnothing(snow_thermo)
-        R .= R ./ k_ice
+        R .= thermal_resistance.(ice_conductive_flux, R)
     else
-        k_snow = FT(snow_thermo.internal_heat_flux.conductivity)
+        snow_conductive_flux = Ref(snow_thermo.internal_heat_flux)
         Interfacer.get_field!(csf.scalar_temp2, sim, Val(:snow_thickness))
-        R .= R ./ k_ice .+ csf.scalar_temp2 ./ k_snow
+        R .=
+            thermal_resistance.(ice_conductive_flux, R) .+
+            thermal_resistance.(snow_conductive_flux, csf.scalar_temp2)
     end
 
     Interfacer.get_field!(csf.scalar_temp2, sim, Val(:internal_temperature))
@@ -639,30 +677,28 @@ NVTX.@annotate function compute_ice_exchange_fluxes!(
     gather_nodes_to_polys!(fs.SW_d, eg, se_nodal_vec(csf.SW_d))
     gather_nodes_to_polys!(fs.LW_d, eg, se_nodal_vec(csf.LW_d))
 
-    # Ice state from the owning cells. Conductive resistance
-    # R = h_ice/k_ice + h_snow/k_snow (series; reduces to h_ice/k_ice with no
-    # snow layer).
+    # Ice state from the owning cells, and the conductive resistance of the ice and snow
+    # column, in series.
     gather_cells_to_polys!(
         fs.sic,
         eg,
         vec(OC.interior(sim.ice.model.ice_concentration, :, :, 1)),
     )
     gather_cells_to_polys!(is.R, eg, vec(OC.interior(sim.ice.model.ice_thickness, :, :, 1)))
-    ice_heat_flux = sim.ice.model.ice_thermodynamics.internal_heat_flux
-    k_ice =
-        hasfield(typeof(ice_heat_flux), :conductivity) ? FT(ice_heat_flux.conductivity) :
-        convert(FT, 2) # default conductivity [W m⁻¹ K⁻¹]
+    ice_conductive_flux = Ref(sim.ice.model.ice_thermodynamics.internal_heat_flux)
     snow_thermo = sim.ice.model.snow_thermodynamics
     if isnothing(snow_thermo)
-        is.R ./= k_ice
+        is.R .= thermal_resistance.(ice_conductive_flux, is.R)
     else
-        k_snow = FT(snow_thermo.internal_heat_flux.conductivity)
+        snow_conductive_flux = Ref(snow_thermo.internal_heat_flux)
         gather_cells_to_polys!(
             fs.scratch1,
             eg,
             vec(OC.interior(sim.ice.model.snow_thickness, :, :, 1)),
         )
-        @. is.R = is.R / k_ice + fs.scratch1 / k_snow
+        is.R .=
+            thermal_resistance.(ice_conductive_flux, is.R) .+
+            thermal_resistance.(snow_conductive_flux, fs.scratch1)
     end
     gather_cells_to_polys!(
         is.T_i,
@@ -688,7 +724,8 @@ NVTX.@annotate function compute_ice_exchange_fluxes!(
     )
     σ = FT(sim.ice_properties.σ)
     ϵ = FT(Interfacer.get_field(sim, Val(:emissivity)))
-    α_albedo = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo)))
+    α = Interfacer.get_field(sim, Val(:surface_direct_albedo))
+    gather_cells_to_polys!(is.albedo, eg, vec(OC.interior(α, :, :, 1)))
     T_melt = C_to_K # melting temperature (freezing point of water)
 
     compute_ice_polygon_fluxes!(
@@ -698,7 +735,6 @@ NVTX.@annotate function compute_ice_exchange_fluxes!(
         config,
         σ,
         ϵ,
-        α_albedo,
         T_melt,
     )
 
@@ -847,7 +883,7 @@ function FieldExchanger.update_sim!(sim::ClimaSeaIceSimulation, csf)
         Interfacer.remap!(sim.remapping.scratch_field_oc2, csf.LW_d, sim.remapping) # longwave radiation
         remapped_LW_d = OC.interior(sim.remapping.scratch_field_oc2, :, :, 1)
 
-        α = Interfacer.get_field(sim, Val(:surface_direct_albedo)) # scalar
+        α = OC.interior(Interfacer.get_field(sim, Val(:surface_direct_albedo)), :, :, 1)
         ϵ = Interfacer.get_field(sim, Val(:emissivity)) # scalar
 
         ℵ = OC.interior(ice_concentration, :, :, 1)
@@ -886,7 +922,6 @@ NVTX.@annotate function push_exchange_radiation_to_ice!(sim::ClimaSeaIceSimulati
     fs = remapping.ice_flux_state.fluxes
     grid = sim.ice.model.grid
     FT = eltype(fs.T_sfc)
-    α = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo))) # scalar
     ϵ = FT(Interfacer.get_field(sim, Val(:emissivity))) # scalar
 
     gather_cells_to_polys!(
@@ -900,7 +935,10 @@ NVTX.@annotate function push_exchange_radiation_to_ice!(sim::ClimaSeaIceSimulati
     if si_flux_heat isa OC.Field
         gather_nodes_to_polys!(fs.SW_d, eg, se_nodal_vec(csf.SW_d))
         gather_nodes_to_polys!(fs.LW_d, eg, se_nodal_vec(csf.LW_d))
-        @. fs.scratch1 = fs.sic * (-(1 - α) * fs.SW_d - ϵ * fs.LW_d)
+        albedo = remapping.ice_flux_state.albedo
+        α = Interfacer.get_field(sim, Val(:surface_direct_albedo))
+        gather_cells_to_polys!(albedo, eg, vec(OC.interior(α, :, :, 1)))
+        @. fs.scratch1 = fs.sic * (-(1 - albedo) * fs.SW_d - ϵ * fs.LW_d)
         heat_cells = vec(OC.interior(remapping.scratch_field_oc1, :, :, 1))
         scatter_polys_to_cells!(heat_cells, eg, fs.scratch1)
         mirror_fold_partners!(heat_cells, grid)
@@ -972,11 +1010,7 @@ function FluxCalculator.ocean_seaice_fluxes!(
     cₒ = ocean_sim.ocean_properties.heat_capacity
 
     # Compute fluxes for u, v, T, and S from momentum, heat, and freshwater fluxes
-    oc_flux_u = surface_flux(ocean_sim.ocean.model.velocities.u)
-    oc_flux_v = surface_flux(ocean_sim.ocean.model.velocities.v)
-
-    ρτxio = ice_sim.ocean_ice_interface.fluxes.x_momentum # sea_ice - ocean zonal momentum flux
-    ρτyio = ice_sim.ocean_ice_interface.fluxes.y_momentum # sea_ice - ocean meridional momentum flux
+    io_fluxes = ice_sim.ocean_ice_interface.fluxes
 
     # Update the momentum flux contributions from ocean/sea ice fluxes
     arch = OC.Architectures.architecture(grid)
@@ -985,64 +1019,56 @@ function FluxCalculator.ocean_seaice_fluxes!(
         grid,
         :xy,
         _add_ocean_ice_stress!,
-        oc_flux_u,
-        oc_flux_v,
+        ocean_sim.surface_forcing,
         grid,
-        ρτxio,
-        ρτyio,
+        io_fluxes,
         ρₒ⁻¹,
         ice_concentration,
     )
 
     # The heat and salt fluxes already include the SIC masking, so we don't need to
     # multiply by SIC here.
-    oc_flux_T = surface_flux(ocean_sim.ocean.model.tracers.T)
+    oc_flux_T = ocean_sim.surface_forcing.T
     heat_flux = OC.interior(ocean_sim.remapping.scratch_field_oc1, :, :, 1)
     heat_flux .= OC.interior(Qi, :, :, 1) .* ρₒ⁻¹ ./ cₒ
     OC.interior(oc_flux_T, :, :, 1) .+= heat_flux
 
-    oc_flux_S = surface_flux(ocean_sim.ocean.model.tracers.S)
-    surface_salinity = OC.interior(ocean_sim.ocean.model.tracers.S, :, :, grid.Nz)
-    Jˢ = OC.interior(ice_sim.ocean_ice_interface.fluxes.salt, :, :, 1)
-    Jʷ = OC.interior(ice_sim.ocean_ice_interface.fluxes.freshwater, :, :, 1)
-    salt_flux = OC.interior(ocean_sim.remapping.scratch_field_oc2, :, :, 1)
-    salt_flux .= Jˢ .+ surface_salinity .* Jʷ
-    OC.interior(oc_flux_S, :, :, 1) .+= salt_flux
+    # The salt held in the ice, and the meltwater with its heat content
+    OC.interior(ocean_sim.surface_forcing.S, :, :, 1) .+=
+        OC.interior(io_fluxes.salt, :, :, 1)
+    OC.interior(ocean_sim.surface_forcing.η, :, :, 1) .+=
+        OC.interior(io_fluxes.freshwater, :, :, 1)
+    OC.interior(ocean_sim.surface_forcing.freshwater_heat_content, :, :, 1) .+=
+        OC.interior(io_fluxes.freshwater_heat_content, :, :, 1)
 
     return nothing
 end
 
 """
-    _add_ocean_ice_stress!(oc_flux_u, oc_flux_v, grid, ρτxio, ρτyio, ρₒ⁻¹, ice_concentration)
+    _add_ocean_ice_stress!(surface_forcing, grid, io_fluxes, ρₒ⁻¹, ice_concentration)
 
-Add the contribution from the ocean-ice stress to the surface fluxes for each
-component of the ocean velocity (u and v).
-
-Arguments:
-- `oc_flux_u`: [Field] the surface flux for the ocean zonal velocity.
-- `oc_flux_v`: [Field] the surface flux for the ocean meridional velocity.
-- `grid`: [Grid] the grid used by ocean and ice.
-- `ρτxio`: [Field] the ice-ocean zonal momentum flux.
-- `ρτyio`: [Field] the ice-ocean meridional momentum flux.
-- `ρₒ⁻¹`: [Float] the inverse of the ocean reference density.
-- `ice_concentration`: [Field] the sea ice concentration.
+Add the explicit part of the sea ice–ocean stress `io_fluxes` to the ocean's surface momentum
+fluxes in `surface_forcing`, and set the implicit drag coefficients, each weighted by the ice
+concentration at the velocity's face.
 """
 @kernel function _add_ocean_ice_stress!(
-    oc_flux_u,
-    oc_flux_v,
+    surface_forcing,
     grid,
-    ρτxio,
-    ρτyio,
+    io_fluxes,
     ρₒ⁻¹,
     ice_concentration,
 )
     i, j = @index(Global, NTuple)
-
-    # ℑxᶠᵃᵃ: interpolate faces to centers
-    oc_flux_u[i, j, 1] +=
-        ρτxio[i, j, 1] * ρₒ⁻¹ * OC.Operators.ℑxᶠᵃᵃ(i, j, 1, grid, ice_concentration)
-    oc_flux_v[i, j, 1] +=
-        ρτyio[i, j, 1] * ρₒ⁻¹ * OC.Operators.ℑyᵃᶠᵃ(i, j, 1, grid, ice_concentration)
+    ℵᶠᶜ = OC.Operators.ℑxᶠᵃᵃ(i, j, 1, grid, ice_concentration)
+    ℵᶜᶠ = OC.Operators.ℑyᵃᶠᵃ(i, j, 1, grid, ice_concentration)
+    @inbounds begin
+        surface_forcing.u[i, j, 1] += io_fluxes.x_momentum[i, j, 1] * ρₒ⁻¹ * ℵᶠᶜ
+        surface_forcing.v[i, j, 1] += io_fluxes.y_momentum[i, j, 1] * ρₒ⁻¹ * ℵᶜᶠ
+        surface_forcing.u_coefficient[i, j, 1] =
+            io_fluxes.x_momentum_coefficient[i, j, 1] * ρₒ⁻¹ * ℵᶠᶜ
+        surface_forcing.v_coefficient[i, j, 1] =
+            io_fluxes.y_momentum_coefficient[i, j, 1] * ρₒ⁻¹ * ℵᶜᶠ
+    end
 end
 
 # Additional ClimaSeaIceSimulation getter methods for plotting debug fields

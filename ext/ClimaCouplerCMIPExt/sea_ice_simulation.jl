@@ -2,16 +2,14 @@ import ClimaSeaIce: default_sea_ice_boundary_conditions
 import ClimaSeaIce.SeaIceThermodynamics: ConductiveFlux, IceWaterThermalEquilibrium
 import ClimaSeaIce.SeaIceDynamics: maybe_extended_grid
 import Oceananigans.BoundaryConditions: Zipper
+import Oceananigans.OrthogonalSphericalShellGrids: TripolarGridOfSomeKind
+import Oceananigans.TimeSteppers: Clock
+import Oceananigans.Units: minutes
 
 ocean_reference_density(ocean::OC.Simulation, FT) =
     convert(FT, ocean.model.buoyancy.formulation.equation_of_state.reference_density)
 
-@inline u_immersed_side_drag(i, j, k, grid, clock, Φ, μ) =
-    @inbounds -μ * Φ.u[i, j, k] * spᶠᶜᶜ(i, j, k, grid, Φ)
-@inline v_immersed_side_drag(i, j, k, grid, clock, Φ, μ) =
-    @inbounds -μ * Φ.v[i, j, k] * spᶜᶠᶜ(i, j, k, grid, Φ)
-
-function default_snow_thermodynamics(grid)
+function default_snow_thermodynamics(grid; itd_shape = nothing)
     FT = eltype(grid)
     snow_conductivity = FT(0.31)
     snow_surface_temperature = OC.Field{OC.Center, OC.Center, Nothing}(grid)
@@ -19,6 +17,7 @@ function default_snow_thermodynamics(grid)
     return CSI.snow_slab_thermodynamics(
         grid;
         conductivity = snow_conductivity,
+        itd_shape,
         top_heat_boundary_condition,
     )
 end
@@ -53,7 +52,6 @@ end
                        ice_consolidation_thickness = 0.05, # m
                        sea_ice_density = 900, # kg m⁻³
                        snow_density = 330, # kg m⁻³
-                       side_drag_coefficient = 3e-3,
                        dynamics = sea_ice_dynamics(grid, ocean),
                        bottom_heat_boundary_condition = nothing,
                        top_heat_boundary_condition = nothing,
@@ -62,8 +60,9 @@ end
                                                             heat_capacity=ice_heat_capacity,
                                                             density=sea_ice_density),
                        conductivity = 2, # W m⁻¹ K⁻¹
-                       internal_heat_flux = ConductiveFlux(eltype(grid); conductivity),
-                       snow_thermodynamics = default_snow_thermodynamics(grid))
+                       itd_shape = UniformThicknessDistribution(eltype(grid); categories = 4),
+                       internal_heat_flux = ConductiveFlux(eltype(grid); conductivity, itd_shape),
+                       snow_thermodynamics = default_snow_thermodynamics(grid; itd_shape))
 
 Construct a sea ice simulation with the given grid and optional ocean simulation.
 The sea ice model is configured with a slab thermodynamics, Elasto-Visco-Plastic rheology,
@@ -93,7 +92,6 @@ Keyword Arguments
 - `ice_consolidation_thickness`: thickness threshold for sea ice consolidation (m)
 - `sea_ice_density`: density of the sea ice (kg m⁻³)
 - `snow_density`: density of the snow (kg m⁻³)
-- `side_drag_coefficient`: lateral (immersed-boundary) drag coefficient for the sea ice velocities
 - `dynamics`: sea ice dynamics model to use (default is `sea_ice_dynamics(grid, ocean)`)
 - `bottom_heat_boundary_condition`: heat boundary condition at the ice-ocean interface (default
                                     is `IceWaterThermalEquilibrium` with ocean surface salinity)
@@ -103,6 +101,7 @@ Keyword Arguments
 - `phase_transitions`: phase transition properties for the sea ice (default is a `PhaseTransitions`
                        with specified heat capacity and density)
 - `conductivity`: thermal conductivity for the internal heat flux (W m⁻¹ K⁻¹)
+- `itd_shape`: sub-grid thickness distribution of the ice and snow conduction
 - `internal_heat_flux`: internal heat flux formulation for the sea ice (default is a
                         `ConductiveFlux` with specified conductivity)
 - `snow_thermodynamics`: thermodynamics for the snow layer (default is a slab thermodynamics with
@@ -121,7 +120,6 @@ function sea_ice_simulation(
     ice_consolidation_thickness = 0.05, # m
     sea_ice_density = 900, # kg m⁻³
     snow_density = 330, # kg m⁻³
-    side_drag_coefficient = 3e-3,
     dynamics = sea_ice_dynamics(grid, ocean),
     bottom_heat_boundary_condition = nothing,
     top_heat_boundary_condition = nothing,
@@ -132,8 +130,9 @@ function sea_ice_simulation(
         density = sea_ice_density,
     ),
     conductivity = 2, # W m⁻¹ K⁻¹
-    internal_heat_flux = ConductiveFlux(eltype(grid); conductivity),
-    snow_thermodynamics = default_snow_thermodynamics(grid),
+    itd_shape = CSI.UniformThicknessDistribution(eltype(grid); categories = 4),
+    internal_heat_flux = ConductiveFlux(eltype(grid); conductivity, itd_shape),
+    snow_thermodynamics = default_snow_thermodynamics(grid; itd_shape),
 )
 
     # Build consistent boundary conditions for the ice model:
@@ -166,29 +165,13 @@ function sea_ice_simulation(
     top_heat_flux = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     snowfall = OC.Field{OC.Center, OC.Center, Nothing}(grid)
 
-    side_drag_coefficient = convert(eltype(grid), side_drag_coefficient)
-    u_bc = OC.FluxBoundaryCondition(
-        u_immersed_side_drag,
-        discrete_form = true,
-        parameters = side_drag_coefficient,
-    )
-    v_bc = OC.FluxBoundaryCondition(
-        v_immersed_side_drag,
-        discrete_form = true,
-        parameters = side_drag_coefficient,
-    )
-
-    immersed_u_bc =
-        OC.ImmersedBoundaries.ImmersedBoundaryCondition(south = u_bc, north = u_bc)
-    immersed_v_bc =
-        OC.ImmersedBoundaries.ImmersedBoundaryCondition(west = v_bc, east = v_bc)
-
+    # No slip on coastlines
     u_bcs = correct_tripolar_bcs(
         grid,
         OC.FieldBoundaryConditions(
             grid,
             (OC.Face(), OC.Center(), nothing);
-            immersed = immersed_u_bc,
+            immersed = OC.ValueBoundaryCondition(0),
         ),
     )
     v_bcs = correct_tripolar_bcs(
@@ -196,7 +179,7 @@ function sea_ice_simulation(
         OC.FieldBoundaryConditions(
             grid,
             (OC.Center(), OC.Face(), nothing);
-            immersed = immersed_v_bc,
+            immersed = OC.ValueBoundaryCondition(0),
         ),
     )
 
@@ -237,15 +220,17 @@ ocean_surface_height(ocean::OC.Simulation, FT) = ocean.model.free_surface.displa
 function sea_ice_dynamics(
     grid,
     ocean = nothing;
-    sea_ice_ocean_drag_coefficient = 3.24e-3,
+    sea_ice_ocean_drag_coefficient = 5.5e-3,
+    sea_ice_ocean_drag_reference_depth = 6,
+    basal_stress = CSI.LandfastBasalStress(eltype(grid)),
     rheology = CSI.ElastoViscoPlasticRheology(),
     coriolis = default_coriolis(ocean),
     free_drift = nothing,
-    solver = CSI.SplitExplicitSolver(grid; substeps = 100),
+    solver = CSI.SplitExplicitSolver(grid; substeps = 150),
 )
 
     FT = eltype(grid)
-    SSU, SSV = ocean_surface_velocities(ocean)
+    SSU, SSV = surface_layer_velocities(ocean, sea_ice_ocean_drag_reference_depth)
     SSH = ocean_surface_height(ocean, FT)
 
     sea_ice_ocean_drag_coefficient = convert(FT, sea_ice_ocean_drag_coefficient)
@@ -279,6 +264,7 @@ function sea_ice_dynamics(
         ocean_surface_height = SSH,
         top_momentum_stress = (u = τua, v = τva),
         bottom_momentum_stress = τo,
+        basal_stress,
         rheology,
         free_drift,
         solver,

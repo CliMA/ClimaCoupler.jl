@@ -477,7 +477,7 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
     )
 
     # Uniform atmospheric and surface state: cool, moist air over a warmer
-    # ocean with a westerly wind.
+    # ocean with a westerly wind and an eastward current.
     state = (;
         T_atmos = FT(285),
         q_tot = FT(0.008),
@@ -489,6 +489,8 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
         height_int = FT(30),
         height_sfc = FT(0),
         T_sfc = FT(290),
+        u_sfc = FT(1),
+        v_sfc = FT(0),
     )
 
     @testset "UV <-> CT12 round trip" begin
@@ -519,6 +521,8 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
         fs.height_int .= state.height_int
         fs.height_sfc .= state.height_sfc
         fs.T_sfc .= state.T_sfc
+        fs.u_sfc .= state.u_sfc
+        fs.v_sfc .= state.v_sfc
         fs.sic .= 0
 
         CMIPExt.compute_ocean_polygon_fluxes!(
@@ -550,6 +554,16 @@ import ClimaCoupler: FieldExchanger, FluxCalculator, Utilities
         @test reference.F_turb_moisture > 0
         @test reference.F_turb_ρτxz < 0
         @test abs(reference.F_turb_ρτyz) < abs(reference.F_turb_ρτxz) * 1e-6
+
+        # Only the wind relative to the current matters
+        still_ocean = merge(state, (; u_atmos = state.u_atmos - state.u_sfc, u_sfc = FT(0)))
+        relative = CMIPExt._polygon_surface_fluxes(
+            surface_fluxes_params,
+            thermo_params,
+            config,
+            still_ocean...,
+        )
+        @test relative.F_turb_ρτxz ≈ reference.F_turb_ρτxz
 
         # Accumulators hold one contribution.
         @test fs.n_acc[] == 1
@@ -663,6 +677,7 @@ end
     fs.sic[1:2:end] .= FT(0.8)
     is.R .= FT(1.0) / FT(2.0) # 1 m of ice at conductivity 2 W/m/K
     is.T_i .= FT(271.2)
+    is.albedo .= α_albedo
     fs.SW_d .= FT(50)
     fs.LW_d .= FT(200)
     is.T_sfc_new .= 0
@@ -674,7 +689,6 @@ end
         config,
         σ,
         ϵ,
-        α_albedo,
         T_melt,
     )
 
@@ -920,20 +934,11 @@ end
     eg_cpu = CMIPExt.build_exchange_grid(boundary_space, grid)
     eg = on_exchange_device(eg_cpu)
 
-    # Only the tracers, their top flux BCs, the grid and `eltype` are read, so
-    # a full `HydrostaticFreeSurfaceModel` is unnecessary.
-    tracer(flux) = OC.CenterField(
-        grid,
-        boundary_conditions = OC.FieldBoundaryConditions(
-            grid,
-            (OC.Center(), OC.Center(), OC.Center());
-            top = OC.FluxBoundaryCondition(flux),
-        ),
-    )
+    # Only the tracers, the grid and `eltype` are read, so a full
+    # `HydrostaticFreeSurfaceModel` is unnecessary.
     surface_field() = OC.Field{OC.Center, OC.Center, Nothing}(grid)
-    T_flux, S_flux = surface_field(), surface_field()
-    model = FakeOceanModel(grid, (; T = tracer(T_flux), S = tracer(S_flux)))
-    T_sfc, S_sfc = FT(12), FT(35) # [°C], [psu]
+    model = FakeOceanModel(grid, (; T = OC.CenterField(grid), S = OC.CenterField(grid)))
+    T_sfc, S_sfc = FT(12), FT(35) # [°C], [g/kg]
     OC.set!(model.tracers.T, T_sfc)
     OC.set!(model.tracers.S, S_sfc)
 
@@ -942,6 +947,7 @@ end
         heat_capacity = FT(3995),
         σ = FT(5.67e-8),
         C_to_K = FT(273.15),
+        latent_heat_of_fusion = FT(3.336e5),
     )
     remapping = (;
         use_exchange_grid = true,
@@ -951,6 +957,14 @@ end
     )
     sim = CMIPExt.OceananigansSimulation(
         (; model),
+        (;
+            T = surface_field(),
+            S = surface_field(),
+            η = surface_field(),
+            freshwater_heat_content = surface_field(),
+            shortwave = surface_field(),
+            barotropic_potential = surface_field(),
+        ),
         nothing,
         ocean_properties,
         remapping,
@@ -963,25 +977,32 @@ end
     uniform(v) = (f = CC.Fields.zeros(boundary_space); f .= FT(v); f)
     SW_d, SW_d_diffuse, LW_d = FT(300), FT(120), FT(350)
     P_liq, P_snow, F_runoff = FT(-1e-5), FT(-2e-6), FT(-3e-6)
-    forcing = (; SW_d, SW_d_diffuse, LW_d, P_liq, P_snow, F_runoff)
+    P_atmos = FT(1.01e5)
+    forcing = (; SW_d, SW_d_diffuse, LW_d, P_liq, P_snow, F_runoff, P_atmos)
     # Only the fields the ocean averages over its timestep
     names = FieldExchanger.accumulated_coupler_fields(sim)
     csf = NamedTuple{names}(map(name -> uniform(forcing[name]), names))
     FieldExchanger.update_sim!(sim, csf)
 
-    (; reference_density, heat_capacity, σ, C_to_K) = ocean_properties
+    (; reference_density, heat_capacity, σ, C_to_K, latent_heat_of_fusion) =
+        ocean_properties
     α_direct = FT(0.06) # `Val(:surface_direct_albedo)`
     α_diffuse = FT(0.06) # `Val(:surface_diffuse_albedo)`
-    ϵ = FT(0.97)  # `Val(:emissivity)`
+    ϵ = FT(1)  # `Val(:emissivity)`
     SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
+    expected_shortwave = -SW_absorbed / (reference_density * heat_capacity)
+    θ_sfc = CMIPExt.θ_from_Θ(S_sfc, T_sfc) + C_to_K
     expected_T =
-        (-SW_absorbed - ϵ * (LW_d - σ * (T_sfc + C_to_K)^4)) /
+        (-ϵ * (LW_d - σ * θ_sfc^4) - latent_heat_of_fusion * P_snow) /
         (reference_density * heat_capacity)
-    expected_S = -S_sfc * (P_liq + P_snow + F_runoff) / reference_density
+    expected_η = -(P_liq + P_snow + F_runoff) / reference_density
 
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
-    flux_T = cell_values(CMIPExt.surface_flux(model.tracers.T))
-    flux_S = cell_values(CMIPExt.surface_flux(model.tracers.S))
+    flux_T = cell_values(sim.surface_forcing.T)
+    shortwave = cell_values(sim.surface_forcing.shortwave)
+    barotropic_potential = cell_values(sim.surface_forcing.barotropic_potential)
+    flux_η = cell_values(sim.surface_forcing.η)
+    heat_content = cell_values(sim.surface_forcing.freshwater_heat_content)
     r = cell_area_ratio(eg_cpu, grid)
     n_wet = 0
     # Skip the fold row, whose shadow cells are filled by mirroring rather than
@@ -989,23 +1010,30 @@ end
     for c in 1:((Ny - 1) * Nx)
         if eg_cpu.oc_wet_area[c] > 0
             n_wet += 1
+            @test barotropic_potential[c] ≈ P_atmos / reference_density rtol = 1e-12
             @test flux_T[c] ≈ expected_T * r[c] rtol = 1e-12
-            @test flux_S[c] ≈ expected_S * r[c] rtol = 1e-12
+            @test shortwave[c] ≈ expected_shortwave * r[c] rtol = 1e-12
+            @test flux_η[c] ≈ expected_η * r[c] rtol = 1e-12
+            @test heat_content[c] ≈ T_sfc * expected_η * r[c] rtol = 1e-12
         else
             # Dry cells receive nothing: the property this path exists for.
             @test flux_T[c] == 0
-            @test flux_S[c] == 0
+            @test shortwave[c] == 0
+            @test flux_η[c] == 0
         end
     end
     @test n_wet > 0
 end
 
 # Stand-in for a ClimaSeaIce model in the `update_sim!` exchange-grid path
-struct FakeIceModel{G, C, H, S}
+struct FakeIceModel{G, C, H, S, T}
     grid::G
     ice_concentration::C
     external_heat_fluxes::H
     snowfall::S
+    ice_thickness::C
+    snow_thickness::C
+    snow_thermodynamics::T
 end
 Base.eltype(::FakeIceModel) = FT
 
@@ -1018,12 +1046,27 @@ Base.eltype(::FakeIceModel) = FT
     surface_field() = OC.Field{OC.Center, OC.Center, Nothing}(grid)
     ice_concentration, top, snowfall = surface_field(), surface_field(), surface_field()
     OC.set!(ice_concentration, (λ, φ) -> φ < 0 ? FT(0.8) : FT(0))
-    model = FakeIceModel(grid, ice_concentration, (; top), snowfall)
+    # Cold ice under thick snow: the CCSM3 albedo is the cold snow albedo
+    ice_thickness, snow_thickness, top_surface_temperature =
+        surface_field(), surface_field(), surface_field()
+    OC.set!(ice_thickness, 1)
+    OC.set!(snow_thickness, FT(0.1))
+    OC.set!(top_surface_temperature, -5)
+    model = FakeIceModel(
+        grid,
+        ice_concentration,
+        (; top),
+        snowfall,
+        ice_thickness,
+        snow_thickness,
+        (; top_surface_temperature),
+    )
     remapping = (;
         use_exchange_grid = true,
         exchange_grid = eg,
         ice_flux_state = CMIPExt.IceExchangeState{FT}(ice_arch, eg_cpu.n_poly),
         scratch_field_oc1 = surface_field(),
+        scratch_field_oc3 = surface_field(),
     )
     sim = CMIPExt.ClimaSeaIceSimulation(
         (; model),
@@ -1043,8 +1086,8 @@ Base.eltype(::FakeIceModel) = FT
     # Wet cells with ice receive the absorbed radiation as a cell mean and the
     # downward snow flux as positive snowfall, each times the cell's
     # `cell_area_ratio`; all other cells receive neither.
-    α = FT(0.7) # `Val(:surface_direct_albedo)`
-    ϵ = FT(1)   # `Val(:emissivity)`
+    α = FT(0.83) # `Val(:surface_direct_albedo)`
+    ϵ = FT(1)    # `Val(:emissivity)`
     cell_values(f) = vec(OC.interior(OC.on_architecture(OC.CPU(), f), :, :, 1))
     ℵ, heat, snow = cell_values(ice_concentration), cell_values(top), cell_values(snowfall)
     r = cell_area_ratio(eg_cpu, grid)

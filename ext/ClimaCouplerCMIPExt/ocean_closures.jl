@@ -1,25 +1,23 @@
 import Oceananigans.Units: days
 import Oceananigans.TurbulenceClosures.TKEBasedVerticalDiffusivities:
-    CATKEVerticalDiffusivity, CATKEMixingLength, CATKEEquation
+    CATKEVerticalDiffusivity, CATKEMixingLength
 
 @inline νhb(i, j, k, grid, ℓx, ℓy, ℓz, clock, fields, λ) =
     OC.Operators.Az(i, j, k, grid, ℓx, ℓy, ℓz)^2 / λ
-
-# Background tracer diffusivity following Henyey et al. (1986), as implemented by Harrison and Hallberg (2008)
-# and used in GFDL OM4 (Adcroft et al. 2019).
-@inline henyey_diffusivity(x, y, z, t) = max(2e-6, 3e-5 * abs(sind(y)))
 
 @inline ν_step_simple(x, y, z, t) = ifelse(z >= -100, 1e-2, 1e-4)
 @inline κ_step_simple(x, y, z, t) = z >= -10 ? 5e-2 : z >= -100 ? 1e-3 : 1e-5
 
 function default_ocean_closure(FT = OC.defaults.FloatType)
     mixing_length = CATKEMixingLength(Cᵇ = 0.01)
-    turbulent_kinetic_energy_equation = CATKEEquation(Cᵂϵ = 1.0)
     return CATKEVerticalDiffusivity(
         OC.VerticallyImplicitTimeDiscretization(),
         FT;
         mixing_length,
-        turbulent_kinetic_energy_equation,
+        maximum_viscosity = 3,
+        maximum_tracer_diffusivity = 3,
+        maximum_tke_diffusivity = 3,
+        negative_tke_damping_time_scale = 10,
     )
 end
 
@@ -53,10 +51,10 @@ end
 
 function default_one_degree_closure(;
     κ_skew = 500,
-    κ_symmetric = 200,
-    biharmonic_timescale = 15days,
-    background_κ = henyey_diffusivity,
-    background_ν = 1e-5,
+    κ_symmetric = 800,
+    biharmonic_timescale = 50days,
+    background_κ = 1e-5,
+    background_ν = 3e-5,
 )
     catke = default_ocean_closure()
     eddy = OC.IsopycnalSkewSymmetricDiffusivity(; κ_skew, κ_symmetric)

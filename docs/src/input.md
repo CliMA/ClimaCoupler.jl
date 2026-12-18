@@ -207,10 +207,9 @@ specific timesteps should be specified, rather than only `dt`.
 |----------|------|---------|---------------|-------------|
 | `--ocean_model` | String | `"prescribed"` | `prescribed`, `oceananigans`, `slab`, `nothing` | Ocean model to use |
 | `--evolving_ocean` | Bool | `true` | `true`, `false` | Whether to use a dynamic slab ocean model, as opposed to constant surface temperatures |
-| `--simple_ocean` | Bool | `false` | `true`, `false` | Whether to use a simpler ocean model setup with Oceananigans |
+| `--simple_ocean` | Bool | `false` | `true`, `false` | Whether to use the simplified Oceananigans ocean of the coarse runs: simplified closure and 10 levels |
 | `--ocean_grid` | String | `"one_deg_tripolar"` | `one_deg_tripolar`, `orca` | Horizontal grid for the Oceananigans ocean model |
 | `--ocean_float_type` | String | `"Float64"` | `Float64`, `Float32` | Float type of the Oceananigans ocean model |
-| `--ocean_vertical_levels` | Int | `60` | Any positive integer | Number of vertical levels of the Oceananigans ocean model |
 | `--use_intersection_grid` | Bool | `true` | `true`, `false` | Whether to use the atmosphere-ocean intersection (exchange) grid for surface fractions and ocean/sea-ice fluxes with Oceananigans. Automatically disabled for column runs and distributed (MPI) runs |
 | `--sst_adjustment` | Float64 | `0.0` | Any real number | Adjustment added to the prescribed SST after conversion to Kelvin |
 | `--ocean_progress_interval` | String | `"never"` | `"Nsecs"`, `"Nmins"`, `"Nhours"`, `"Ndays"`, `"Nmonths"`, `"never"` | Time interval for printing ocean progress information. Set to `"never"` to disable. |

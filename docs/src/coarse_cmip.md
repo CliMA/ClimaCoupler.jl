@@ -18,7 +18,7 @@ The atmosphere has the eddy-diffusivity turbulence and 0-moment microphysics of
 aerosols or gravity-wave drag. `toml/cmip_coarse.toml` weakens the subgrid variance of its cloud scheme
 for the coarse grid and sets 150 cloud droplets per cm³, and the shortwave sees the clouds without the
 scaling for unresolved inhomogeneity. The land reads the MODIS monthly
-leaf-area-index climatology. With 10 levels, the ocean uses `simplified_ocean_closure`: convective
+leaf-area-index climatology. With `simple_ocean`, the ocean uses `simplified_ocean_closure`: convective
 adjustment, a background vertical diffusivity, and biharmonic horizontal viscosity. Fluxes are exchanged
 every 600 s, those between the atmosphere and the ocean or sea ice on the exchange grid (see
 [Exchange (intersection) grid](@ref)). The run starts on 1 January 2010 from a dry atmosphere at rest

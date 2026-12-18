@@ -50,6 +50,11 @@ function diagnostic_schedule(mode::Symbol, interval)
     end
 end
 
+# The explicit surface momentum flux τ plus the implicit coefficient λ times the top-cell
+# velocity u
+@inline surface_momentum_flux(i, j, k, grid, τ, λ, u) =
+    @inbounds τ[i, j, 1] + λ[i, j, 1] * u[i, j, size(grid, 3)]
+
 """
     add_ocean_diagnostics!(ocean_sim::OceananigansSimulation;
                            output_dir = joinpath("output_active", "clima_ocean"),
@@ -78,8 +83,8 @@ a `Dates.Period` is converted to seconds for Float64 clocks, or kept as-is for D
 
 !!! note
     `tauuo`, `tauvo`, `hfds`, and `wfo` here are the *combined* surface fluxes on the ocean (atmosphere + sea-ice contributions),
-    not the atmosphere-only contribution. Sensible/latent heat (`hfss`/`hfls`) are not stored as standalone fields in CMIP —
-    they are folded into `oc_flux_T` inside `update_turbulent_fluxes!` — and are therefore omitted.
+    not the atmosphere-only contribution, and `hfds` is split into the shortwave absorbed below the surface and the rest.
+    Sensible/latent heat (`hfss`/`hfls`) are not stored as standalone fields in CMIP — they are folded into `oc_flux_T` inside `update_turbulent_fluxes!` — and are therefore omitted.
 """
 function add_ocean_diagnostics!(
     ocean_sim::OceananigansSimulation;
@@ -98,14 +103,37 @@ function add_ocean_diagnostics!(
     u, v, w = ocean.model.velocities
     η = ocean.model.free_surface.displacement
 
-    τx = surface_flux(u)
-    τy = surface_flux(v)
-    JT = surface_flux(T)
-    Js = surface_flux(S)
+    JT = ocean_sim.surface_forcing.T
+    Js = ocean_sim.surface_forcing.S
+    Jʷ = ocean_sim.surface_forcing.η
+    Jˢʷ = ocean_sim.surface_forcing.shortwave
 
     # Each computed field gets its own FieldStatus, seeded with the clock time so the status
     # holds the clock's time type
     computed_field_status() = OC.Fields.FieldStatus(clock_time)
+
+    (; u_coefficient, v_coefficient) = ocean_sim.surface_forcing
+    grid = ocean.model.grid
+    τx = OC.Field(
+        OC.KernelFunctionOperation{OC.Face, OC.Center, Nothing}(
+            surface_momentum_flux,
+            grid,
+            ocean_sim.surface_forcing.u,
+            u_coefficient,
+            u,
+        );
+        status = computed_field_status(),
+    )
+    τy = OC.Field(
+        OC.KernelFunctionOperation{OC.Center, OC.Face, Nothing}(
+            surface_momentum_flux,
+            grid,
+            ocean_sim.surface_forcing.v,
+            v_coefficient,
+            v,
+        );
+        status = computed_field_status(),
+    )
 
     surface_indices = (:, :, Nz)
     sea_surface_temperature = OC.Field(T; indices = surface_indices)
@@ -131,6 +159,8 @@ function add_ocean_diagnostics!(
         :meridional_wind_stress => τy,
         :surface_heat_flux => JT,
         :surface_salinity_flux => Js,
+        :surface_freshwater_flux => Jʷ,
+        :surface_shortwave_heat_flux => Jˢʷ,
     )
 
     schedule = diagnostic_schedule(mode, resolved_interval)

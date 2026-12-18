@@ -5,9 +5,10 @@ import Thermodynamics as TD
 import ClimaUtilities.TimeManager: ITime, date, counter, period
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
 import Dates
+import Oceananigans.TimeSteppers: AdaptiveVerticallyImplicitDiscretization
 
 """
-    OceananigansSimulation{SIM, A, OPROP, REMAP, SIC}
+    OceananigansSimulation{SIM, F, A, OPROP, REMAP, SIC, MDT}
 
 The ClimaCoupler simulation object used to run with Oceananigans.
 This type is used by the coupler to indicate that this simulation
@@ -15,14 +16,16 @@ is a surface/ocean simulation for dispatch.
 
 It contains the following objects:
 - `ocean::SIM`: The Oceananigans simulation object.
+- `surface_forcing::F`: The fields the coupler writes to force the ocean (see `ocean_surface_forcing`).
 - `area_fraction::A`: A ClimaCore Field representing the surface area fraction of this component model on the exchange grid.
 - `ocean_properties::OPROP`: A NamedTuple of ocean properties and parameters (including COARE3 roughness params).
 - `remapping::REMAP`: Objects needed to remap from the exchange (spectral) grid to Oceananigans spaces.
 - `ice_concentration::SIC`: An Oceananigans Field representing the sea ice concentration on the ocean/sea ice grid.
 """
-struct OceananigansSimulation{SIM, A, OPROP, REMAP, SIC, MDT} <:
+struct OceananigansSimulation{SIM, F, A, OPROP, REMAP, SIC, MDT} <:
        Interfacer.AbstractOceanSimulation
     ocean::SIM
+    surface_forcing::F
     area_fraction::A
     ocean_properties::OPROP
     remapping::REMAP
@@ -41,7 +44,7 @@ function Interfacer.OceanSimulation(::Type{FT}, ::Val{:oceananigans}; kwargs...)
 end
 
 """
-    horizontal_ocean_grid(arch, ocean_grid; z, halo, active_cells_map, minimum_depth, interpolation_passes)
+    horizontal_ocean_grid(arch, ocean_grid; z, halo, minimum_depth, interpolation_passes)
 
 Build the immersed ocean grid named by `ocean_grid`, either `:one_deg_tripolar` or `:orca`.
 
@@ -49,10 +52,6 @@ Both grids come with pre-generated bathymetry: the tripolar grid from the
 `tripolar_one_degree_bathymetry` artifact, generated with the `minimum_depth`, `major_basins` and
 `interpolation_passes` given here (validated against the artifact rather than applied), and the eORCA1
 mesh from the `orca_one_grid` artifact.
-
-`active_cells_map` is exposed because tripolar immersed grids with `active_cells_map = true` exceed the
-4 KiB CUDA kernel parameter limit on sm_60 (P100) even with a minimal closure; disabling the map keeps
-the tripolar grid while staying within the limit.
 """
 function horizontal_ocean_grid(
     arch,
@@ -60,13 +59,12 @@ function horizontal_ocean_grid(
     z,
     Nz,
     halo = (5, 5, 5),
-    active_cells_map = true,
     minimum_depth = 10,
     interpolation_passes = 10,
 )
     if ocean_grid == :orca
         @info "Using ORCA1 ocean grid"
-        return ORCAOneGrid(arch; Nz, z, halo, active_cells_map)
+        return ORCAOneGrid(arch; Nz, z, halo)
     end
 
     @info "Using one-degree tripolar ocean grid"
@@ -82,17 +80,20 @@ function horizontal_ocean_grid(
     return OC.ImmersedBoundaryGrid(
         grid,
         OC.GridFittedBottom(bottom_height);
-        active_cells_map,
+        active_cells_map = true,
     )
 end
 
 """
-    ocean_simulation(arch, ocean_grid; simple_ocean, closure, clock, stop_time, depth, kwargs...)
+    ocean_simulation(arch, ocean_grid; simple_ocean, clock, stop_time, depth, kwargs...)
 
 Build an Oceananigans `Simulation` on either the standard one-degree tripolar grid
 or the NEMO eORCA1 mesh (`orca`).
 
 Only the grid depends on `ocean_grid`; every other aspect of the simulation is shared.
+With `simple_ocean`, the ocean has `simplified_ocean_closure`, 10 exponentially spaced levels, and 150
+barotropic substeps. Otherwise it follows ClimaOcean's `OneDegree` OMIP configuration: 100 levels
+(1.5 m at the surface, at most 100 m), `default_one_degree_closure`, and 300 barotropic substeps.
 
 `depth` defaults to 5500 m, matching the EN4 vertical extent.
 """
@@ -100,28 +101,39 @@ function ocean_simulation(
     arch,
     ocean_grid::Symbol;
     simple_ocean,
-    closure,
     clock,
     stop_time,
     depth = 5500,
-    Nz = 60,
     momentum_advection = OC.WENOVectorInvariant(
         order = 5,
-        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.4),
+        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 1),
     ),
     tracer_advection = OC.WENO(
         order = 7,
-        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 0.4),
+        time_discretization = AdaptiveVerticallyImplicitDiscretization(cfl = 1),
     ),
     kwargs...,
 )
-    substeps = simple_ocean ? 70 : 150
-
-    active_cells_map = !simple_ocean
-    zstar = true
-
-    z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = zstar)
-    grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz, active_cells_map)
+    if simple_ocean
+        closure = simplified_ocean_closure()
+        Nz = 10
+        z = OC.ExponentialDiscretization(Nz, -depth, 0; mutable = true)
+        substeps = 150
+    else
+        closure = default_one_degree_closure()
+        reference_z = OC.ReferenceToStretchedDiscretization(;
+            extent = depth,
+            constant_spacing = 1.5,
+            constant_spacing_extent = 1.5,
+            maximum_spacing = 100,
+            stretching = OC.LinearStretching(0.0749),
+            rounding_digits = 4,
+        )
+        Nz = length(reference_z)
+        z = OC.Grids.MutableVerticalDiscretization(reference_z)
+        substeps = 300
+    end
+    grid = horizontal_ocean_grid(arch, ocean_grid; z, Nz)
 
     free_surface = OC.SplitExplicitFreeSurface(grid; substeps)
 
@@ -151,10 +163,9 @@ dispatch in coupling.
 - `output_dir`: Directory for output files
 
 # Optional keyword arguments
-- `simple_ocean`: Whether to use a simple ocean model setup (default: `false`)
+- `simple_ocean`: Whether to use the simplified ocean of the coarse runs (default: `false`)
 - `ocean_grid`: Horizontal grid for Oceananigans (`:one_deg_tripolar` or `:orca`, default: `:one_deg_tripolar`)
 - `depth`: Maximum ocean depth in metres (default: 5500 m for EN4 compatibility)
-- `Nz`: Number of vertical levels (default: 60); 10 or fewer use `simplified_ocean_closure`
 - `dt`: Time step (default: `1800.0` seconds, or 30 minutes)
 - `comms_ctx`: Communication context (default: `ClimaComms.context()`)
 - `FT_ocean`: Float type for the ocean simulation (default: `Float64`)
@@ -176,7 +187,6 @@ function OceananigansSimulation(
     ocean_grid = :one_deg_tripolar,
     use_intersection_grid = true,
     depth = 5500,
-    Nz = 60,
     dt = 1800.0, # 30 minutes
     comms_ctx = ClimaComms.context(),
     FT_ocean = Float64, # Use Float64 for the ocean to avoid precision issues
@@ -197,9 +207,7 @@ function OceananigansSimulation(
     OC.Oceananigans.defaults.planet_radius = coupled_param_dict["planet_radius"]
 
     # Create ocean simulation
-    simple_ocean && @info "Using simpler ocean setup; to be used for software testing only."
-    closure =
-        simple_ocean || Nz <= 10 ? simplified_ocean_closure() : default_one_degree_closure()
+    simple_ocean && @info "Using the simplified ocean: simplified closure and 10 levels"
 
     if tspan[1] isa ITime
         # create a model clock that uses DateTime, for compatibility with ITime.
@@ -213,18 +221,15 @@ function OceananigansSimulation(
     end
 
 
-    # Precompute COARE3 roughness parameters
-    # (These live on the coupler's exchange grid, so they must use `FT`)
-    coare3_roughness_params = CC.Fields.Field(SF.COARE3RoughnessParams{FT}, boundary_space)
-    coare3_roughness_params .= SF.COARE3RoughnessParams{FT}()
-
     # Get some ocean properties and parameters (including COARE3 roughness params)
     ocean_properties = (;
         reference_density = coupled_param_dict["density_ocean_reference"],
         heat_capacity = coupled_param_dict["specific_heat_ocean"],
         σ = coupled_param_dict["stefan_boltzmann_constant"],
         C_to_K = coupled_param_dict["temperature_water_freeze"],
-        coare3_roughness_params,
+        latent_heat_of_fusion = coupled_param_dict["latent_heat_sublimation_at_reference"] -
+                                coupled_param_dict["latent_heat_vaporization_at_reference"],
+        coare3_roughness_params = SF.COARE3RoughnessParams{FT}(),
     )
 
     ocean = ocean_simulation(
@@ -233,13 +238,11 @@ function OceananigansSimulation(
         clock,
         stop_time,
         simple_ocean,
-        closure,
         depth,
-        Nz,
+        Δt = float(dt),
         # need to pass ρ₀ explicitly because it isn't in `Oceananigans.defaults`:
         reference_density = ocean_properties.reference_density,
     )
-    ocean.Δt = float(dt)
 
     # Set initial condition to the EN4 state estimate at start_date (monthly)
     set_ocean_initial_conditions!(ocean.model, start_date)
@@ -257,6 +260,7 @@ function OceananigansSimulation(
 
     sim = OceananigansSimulation(
         ocean,
+        ocean_surface_forcing(ocean),
         area_fraction,
         ocean_properties,
         remapping,
@@ -326,7 +330,7 @@ Strip an `ImmersedBoundaryGrid` wrapper if present; `ConservativeRegridding`
 operates on the underlying lat/lon (or tripolar / orthogonal-shell) grid and
 is unaware of the immersed mask. Raw grids pass through unchanged so that
 `construct_remapper` is callable for any grid type accepted by the
-`Interfacer.remap` method dispatch in `climaocean_helpers.jl`.
+`Interfacer.remap` method dispatch in `oceananigans_helpers.jl`.
 """
 underlying_grid(grid::OC.ImmersedBoundaryGrid) = grid.underlying_grid
 underlying_grid(grid) = grid
@@ -344,7 +348,7 @@ grid and a ClimaCore boundary space, plus remapping scratch space:
 * `remapper_cc_to_oc` — SE → FV polygon-intersection cell averages
   (`se_to_fv_principled`); mean-preserving, preserves constants exactly.
 
-The `Interfacer.remap!` methods in `climaocean_helpers.jl` accept
+The `Interfacer.remap!` methods in `oceananigans_helpers.jl` accept
 `CC.Fields.Field` directly as source or destination; for low-level use, call
 `CR.regrid!(dst, remapper, src)`.
 
@@ -576,9 +580,7 @@ end
 NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::Float64)
     # `round(Int, ...)` tolerates floating point drift less than `model_dt / 2`
     n_steps = round(Int, (t - sim.ocean.model.clock.time) / sim.model_Δt)
-    # Recompute halos, tendencies, and diagnostics from the temperature the ocean–sea ice
-    # fluxes adjusted since the last step.
-    n_steps > 0 && OC.TimeSteppers.update_state!(sim.ocean.model)
+    n_steps > 0 && prepare_ocean_step!(sim)
     for _ in 1:n_steps
         OC.time_step!(sim.ocean, sim.model_Δt)
     end
@@ -589,10 +591,20 @@ NVTX.@annotate function Interfacer.step!(sim::OceananigansSimulation, t::ITime)
     Δt_msec = date(t) - sim.ocean.model.clock.time
     model_Δt_msec = counter(sim.model_Δt) * Dates.Millisecond(period(sim.model_Δt))
     n_steps = div(Δt_msec, model_Δt_msec) # integer division; exact for Millisecond periods
-    n_steps > 0 && OC.TimeSteppers.update_state!(sim.ocean.model)
+    n_steps > 0 && prepare_ocean_step!(sim)
     for _ in 1:n_steps
         OC.time_step!(sim.ocean, float(sim.model_Δt))
     end
+    return nothing
+end
+
+# Zero the freshwater flux on dry columns, fill its halos and those of the barotropic
+# potential, and recompute the ocean's halos, tendencies, and diagnostics from its state.
+function prepare_ocean_step!(sim::OceananigansSimulation)
+    OC.ImmersedBoundaries.mask_immersed_field!(sim.surface_forcing.η)
+    OC.fill_halo_regions!(sim.surface_forcing.η)
+    OC.fill_halo_regions!(sim.surface_forcing.barotropic_potential)
+    OC.TimeSteppers.update_state!(sim.ocean.model)
     return nothing
 end
 
@@ -603,13 +615,9 @@ Interfacer.get_field(sim::OceananigansSimulation, ::Val{:area_fraction}) = sim.a
 # TODO: Better values for these, read from ClimaParams
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_model}) = :coare3
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:coare3_roughness_params}) =
-    sim.ocean_properties.coare3_roughness_params
-Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_buoyancy}) =
-    eltype(sim.ocean.model)(5.8e-5)
-Interfacer.get_field(sim::OceananigansSimulation, ::Val{:roughness_momentum}) =
-    eltype(sim.ocean.model)(5.8e-5)
+    Ref(sim.ocean_properties.coare3_roughness_params)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:emissivity}) =
-    eltype(sim.ocean.model)(0.97)
+    eltype(sim.ocean.model)(1)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_direct_albedo}) =
     eltype(sim.ocean.model)(0.06)
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_diffuse_albedo}) =
@@ -619,23 +627,97 @@ Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_diffuse_albedo}
     FieldExchanger.import_atmos_fields!(csf, sim::OceananigansSimulation, atmos_sim)
 
 Import `csf.SW_d_diffuse` [W m⁻²], the diffuse part of the downwelling shortwave
-`csf.SW_d`, which open water reflects with its diffuse albedo.
+`csf.SW_d`, which open water reflects with its diffuse albedo, and `csf.P_atmos` [Pa], the
+air pressure at the atmosphere's lowest level.
 """
 function FieldExchanger.import_atmos_fields!(csf, ::OceananigansSimulation, atmos_sim)
     Interfacer.get_field!(csf.SW_d_diffuse, atmos_sim, Val(:diffuse_fraction))
     csf.SW_d_diffuse .*= csf.SW_d
+    Interfacer.get_field!(csf.P_atmos, atmos_sim, Val(:air_pressure))
     return nothing
 end
 
 Interfacer.add_coupler_fields!(coupler_field_names, ::OceananigansSimulation) =
-    push!(coupler_field_names, :SW_d_diffuse, :F_runoff)
+    push!(coupler_field_names, :SW_d_diffuse, :F_runoff, :P_atmos)
 
 FieldExchanger.accumulated_coupler_fields(::OceananigansSimulation) =
-    (:SW_d, :SW_d_diffuse, :LW_d, :P_liq, :P_snow, :F_runoff)
+    (:SW_d, :SW_d_diffuse, :LW_d, :P_liq, :P_snow, :F_runoff, :P_atmos)
 
-# NOTE: This is 3D, but it will be remapped to 2D
+"""
+    extrinsic_surface_velocity!(uₑ, vₑ, model)
+
+Fill `uₑ` and `vₑ` with the eastward and northward velocity [m s⁻¹] of the top cells of the
+ocean `model`, at cell centers.
+"""
+function extrinsic_surface_velocity!(uₑ, vₑ, model)
+    grid = model.grid
+    arch = OC.Architectures.architecture(grid)
+    # All columns, dry ones included, since the result is remapped to the boundary space
+    columns = OC.Utils.KernelParameters(1:size(grid, 1), 1:size(grid, 2))
+    OC.Utils.launch!(
+        arch,
+        grid,
+        columns,
+        _extrinsic_surface_velocity!,
+        uₑ,
+        vₑ,
+        grid,
+        model.velocities,
+    )
+    return nothing
+end
+
+@kernel function _extrinsic_surface_velocity!(uₑ, vₑ, grid, velocities)
+    i, j = @index(Global, NTuple)
+    kᴺ = size(grid, 3)
+    u = OC.Operators.ℑxᶜᵃᵃ(i, j, kᴺ, grid, velocities.u)
+    v = OC.Operators.ℑyᵃᶜᵃ(i, j, kᴺ, grid, velocities.v)
+    @inbounds uₑ[i, j, 1], vₑ[i, j, 1] = OC.Operators.extrinsic_vector(i, j, kᴺ, grid, u, v)
+end
+
+"""
+    FluxCalculator.surface_velocity(csf, sim::OceananigansSimulation)
+
+Return the velocity of the top cells of the ocean, remapped to the boundary space in the basis
+of `csf.u_int` and `csf.v_int`.
+"""
+function FluxCalculator.surface_velocity(csf, sim::OceananigansSimulation)
+    remapping = sim.remapping
+    uₑ, vₑ = remapping.scratch_field_oc1, remapping.scratch_field_oc2
+    extrinsic_surface_velocity!(uₑ, vₑ, sim.ocean.model)
+    Interfacer.remap!(csf.scalar_temp3, uₑ, remapping)
+    Interfacer.remap!(csf.scalar_temp4, vₑ, remapping)
+    uv = remapping.temp_uv_vec
+    uv.components.data.:1 .= csf.scalar_temp3
+    uv.components.data.:2 .= csf.scalar_temp4
+    cartesian_to_contravariant!(csf.scalar_temp3, csf.scalar_temp4, uv, remapping.uv_basis)
+    return @lazy @. StaticArrays.SVector(csf.scalar_temp3, csf.scalar_temp4)
+end
+
+"""
+    surface_temperature!(field, sim::OceananigansSimulation)
+
+Fill `field` with the potential temperature [K] of the top cells of the ocean, and return it.
+"""
+function surface_temperature!(field, sim::OceananigansSimulation)
+    grid = sim.ocean.model.grid
+    arch = OC.Architectures.architecture(grid)
+    (; T, S) = sim.ocean.model.tracers
+    C_to_K = sim.ocean_properties.C_to_K
+    # All columns, dry ones included, since the result is remapped to the boundary space
+    columns = OC.Utils.KernelParameters(1:size(grid, 1), 1:size(grid, 2))
+    OC.Utils.launch!(arch, grid, columns, _surface_temperature!, field, grid, T, S, C_to_K)
+    return field
+end
+
+@kernel function _surface_temperature!(θ, grid, Θ, S, C_to_K)
+    i, j = @index(Global, NTuple)
+    kᴺ = size(grid, 3)
+    @inbounds θ[i, j, 1] = θ_from_Θ(max(0, S[i, j, kᴺ]), Θ[i, j, kᴺ]) + C_to_K
+end
+
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_temperature}) =
-    sim.ocean.model.tracers.T + sim.ocean_properties.C_to_K # convert from Celsius to Kelvin
+    surface_temperature!(sim.remapping.scratch_field_oc1, sim)
 
 """
     FluxCalculator.update_turbulent_fluxes!(sim::OceananigansSimulation, fields)
@@ -650,11 +732,9 @@ An exception is the momentum fluxes, which are set directly here since they are 
 in `update_sim!`.
 
 A note on sign conventions:
-SurfaceFluxes and Oceananigans both use the convention that a positive flux is an upward flux.
-No sign change is needed during the exchange, except for moisture/salinity fluxes:
-SurfaceFluxes provides moisture moving from atmosphere to ocean as a negative flux at the surface,
-and Oceananigans represents moisture moving from atmosphere to ocean as a positive salinity flux,
-so a sign change is needed when we convert from moisture to salinity flux.
+SurfaceFluxes and Oceananigans both use the convention that a positive flux is an upward flux,
+except for the ocean's freshwater volume flux, which is positive into the ocean, so the
+evaporation is subtracted from it.
 """
 function FluxCalculator.update_turbulent_fluxes!(sim::OceananigansSimulation, fields)
     if sim.remapping.use_exchange_grid
@@ -701,8 +781,8 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
         reference_density
 
     # Set the momentum flux BCs at the correct locations using the remapped scratch fields
-    oc_flux_u = surface_flux(sim.ocean.model.velocities.u)
-    oc_flux_v = surface_flux(sim.ocean.model.velocities.v)
+    oc_flux_u = sim.surface_forcing.u
+    oc_flux_v = sim.surface_forcing.v
     set_from_extrinsic_vector!(
         (; u = oc_flux_u, v = oc_flux_v),
         grid,
@@ -718,23 +798,16 @@ function _update_turbulent_fluxes_boundary!(sim::OceananigansSimulation, fields)
     remapped_F_lh = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
     remapped_F_sh = OC.interior(sim.remapping.scratch_field_oc2, :, :, 1)
 
-    # TODO: Note, SW radiation penetrates the surface. Right now, we just put
-    # everything on the surface, but later we will need to account for this.
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+=
         (1.0 .- ice_concentration) .* (remapped_F_lh .+ remapped_F_sh) ./
         (reference_density * heat_capacity)
 
-    # Add the part of the salinity flux that comes from the moisture flux, we also need to
-    # add the component due to precipitation (that was done with the radiative fluxes)
+    # Evaporation from open water, whose heat the turbulent heat flux above already carries
     Interfacer.remap!(sim.remapping.scratch_field_oc1, F_turb_moisture, sim.remapping) # moisture flux
-    moisture_fresh_water_flux =
-        OC.interior(sim.remapping.scratch_field_oc1, :, :, 1) ./ reference_density
-
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
-    surface_salinity = OC.interior(sim.ocean.model.tracers.S, :, :, grid.Nz)
-    OC.interior(oc_flux_S, :, :, 1) .-=
-        (1.0 .- ice_concentration) .* surface_salinity .* moisture_fresh_water_flux
+    evaporation = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
+    evaporation .*= (1 .- ice_concentration) ./ reference_density
+    OC.interior(sim.surface_forcing.η, :, :, 1) .-= evaporation
     return nothing
 end
 
@@ -788,19 +861,18 @@ NVTX.@annotate function FluxCalculator.compute_surface_fluxes!(
 
     # Gather the atmospheric and ocean-surface state onto the polygons.
     gather_atmos_state_to_polys!(fs, eg, csf, remapping.temp_uv_vec, remapping.uv_basis)
-    Nz = size(sim.ocean.model.grid, 3)
-    gather_cells_to_polys!(
-        fs.T_sfc,
-        eg,
-        vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
-    )
-    fs.T_sfc .+= FT(sim.ocean_properties.C_to_K)
+    θ = surface_temperature!(remapping.scratch_field_oc1, sim)
+    gather_cells_to_polys!(fs.T_sfc, eg, vec(OC.interior(θ, :, :, 1)))
+    uₑ, vₑ = remapping.scratch_field_oc1, remapping.scratch_field_oc2
+    extrinsic_surface_velocity!(uₑ, vₑ, sim.ocean.model)
+    gather_cells_to_polys!(fs.u_sfc, eg, vec(OC.interior(uₑ, :, :, 1)))
+    gather_cells_to_polys!(fs.v_sfc, eg, vec(OC.interior(vₑ, :, :, 1)))
     gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
 
     # COARE3 roughness is spatially uniform, so the whole flux configuration
     # is a scalar kernel argument.
     config = SF.SurfaceFluxConfig(
-        SF.COARE3RoughnessParams{FT}(),
+        sim.ocean_properties.coare3_roughness_params,
         SF.ConstantGustinessSpec(FT(1)),
     )
     compute_ocean_polygon_fluxes!(fs, surface_fluxes_params, thermo_params, config)
@@ -839,8 +911,8 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     scatter_polys_to_cells!(τv_cells, eg, fs.scratch2)
     mirror_fold_partners!(τu_cells, grid)
     mirror_fold_partners!(τv_cells, grid)
-    oc_flux_u = surface_flux(sim.ocean.model.velocities.u)
-    oc_flux_v = surface_flux(sim.ocean.model.velocities.v)
+    oc_flux_u = sim.surface_forcing.u
+    oc_flux_v = sim.surface_forcing.v
     set_from_extrinsic_vector!(
         (; u = oc_flux_u, v = oc_flux_v),
         grid,
@@ -854,19 +926,17 @@ NVTX.@annotate function push_exchange_fluxes_to_ocean!(sim::OceananigansSimulati
     heat_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(heat_cells, eg, fs.scratch1)
     mirror_fold_partners!(heat_cells, grid)
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
 
-    # Salinity: moisture flux (upward positive) per polygon; multiplied by the
-    # local surface salinity at the cell level.
+    # Evaporation (upward positive) from open water, whose heat the turbulent heat flux above
+    # already carries.
     @. fs.scratch1 = (1 - fs.sic) * fs.F_moisture / reference_density
-    moisture_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
-    scatter_polys_to_cells!(moisture_cells, eg, fs.scratch1)
-    mirror_fold_partners!(moisture_cells, grid)
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
-    surface_salinity = OC.interior(sim.ocean.model.tracers.S, :, :, grid.Nz)
-    OC.interior(oc_flux_S, :, :, 1) .-=
-        surface_salinity .* OC.interior(remapping.scratch_field_oc3, :, :, 1)
+    evaporation_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
+    scatter_polys_to_cells!(evaporation_cells, eg, fs.scratch1)
+    mirror_fold_partners!(evaporation_cells, grid)
+    evaporation = OC.interior(remapping.scratch_field_oc3, :, :, 1)
+    OC.interior(sim.surface_forcing.η, :, :, 1) .-= evaporation
     return nothing
 end
 
@@ -911,8 +981,10 @@ end
 Update the ocean simulation with the provided fields, which have been filled in
 by the coupler.
 
-Update the portion of the surface_fluxes for T and S that is due to radiation,
-precipitation, and land runoff. The rest will be updated in `update_turbulent_fluxes!`.
+Set the shortwave absorbed below the surface, the part of the surface temperature flux due to
+longwave radiation and to the snow that melts in the ocean, the freshwater flux of
+precipitation and land runoff, and the barotropic potential of the atmospheric pressure. The
+rest will be updated in `update_turbulent_fluxes!`.
 
 This function sets the surface fluxes directly, overwriting any previous values.
 Additional contributions will be made in `update_turbulent_fluxes!` and `ocean_seaice_fluxes!`.
@@ -922,11 +994,9 @@ When the exchange grid is active, the work is done per polygon in
 `sim.remapping`, whose regridder is unaware of the immersed mask.
 
 A note on sign conventions:
-ClimaAtmos and Oceananigans both use the convention that a positive flux is an upward flux.
-No sign change is needed during the exchange, except for precipitation/salinity fluxes.
-ClimaAtmos provides precipitation as a negative flux at the surface, and
-Oceananigans represents precipitation as a positive salinity flux,
-so a sign change is needed when we convert from precipitation to salinity flux.
+ClimaAtmos and Oceananigans both use the convention that a positive flux is an upward flux,
+except for the ocean's freshwater volume flux, which is positive into the ocean. ClimaAtmos
+provides precipitation as a negative flux at the surface, so its sign is flipped.
 """
 function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     (; reference_density, heat_capacity) = sim.ocean_properties
@@ -935,14 +1005,17 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     ice_concentration = OC.interior(sim.ice_concentration, :, :, 1)
 
     # Reset fluxes to 0 at the start of the step
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .= 0
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
+    oc_flux_S = sim.surface_forcing.S
     OC.interior(oc_flux_S, :, :, 1) .= 0
 
     if sim.remapping.use_exchange_grid
         return push_exchange_radiation_to_ocean!(sim, csf)
     end
+
+    Interfacer.remap!(sim.surface_forcing.barotropic_potential, csf.P_atmos, sim.remapping)
+    OC.interior(sim.surface_forcing.barotropic_potential, :, :, 1) ./= reference_density
 
     # Remap the shortwave and its diffuse part, then overwrite the shortwave with the part
     # open water absorbs: the direct beam is reflected with the direct albedo and the
@@ -963,19 +1036,15 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
 
     # Update only the part due to radiative fluxes. For the full update, the component due
     # to latent and sensible heat is missing and will be updated in update_turbulent_fluxes.
-    (; σ, C_to_K) = sim.ocean_properties
+    σ = sim.ocean_properties.σ
     ϵ = Interfacer.get_field(sim, Val(:emissivity)) # scalar
 
-    # Compute radiative contribution.
+    OC.interior(sim.surface_forcing.shortwave, :, :, 1) .=
+        .-(1 .- ice_concentration) .* remapped_SW_absorbed ./ (reference_density * heat_capacity)
+    θ = OC.interior(surface_temperature!(sim.remapping.scratch_field_oc3, sim), :, :, 1)
     rad_T_flux = OC.interior(sim.remapping.scratch_field_oc1, :, :, 1)
     rad_T_flux .=
-        (1.0 .- ice_concentration) .* (
-            .-remapped_SW_absorbed .-
-            ϵ * (
-                remapped_LW_d .-
-                σ .* (C_to_K .+ OC.interior(sim.ocean.model.tracers.T, :, :, Nz)) .^ 4
-            )
-        ) ./ (reference_density * heat_capacity)
+        .-(1 .- ice_concentration) .* ϵ .* (remapped_LW_d .- σ .* θ .^ 4) ./ (reference_density * heat_capacity)
     OC.interior(oc_flux_T, :, :, 1) .+= rad_T_flux
 
     # Remap precipitation fields onto scratch arrays; rename for clarity
@@ -988,27 +1057,31 @@ function FieldExchanger.update_sim!(sim::OceananigansSimulation, csf)
     Interfacer.remap!(sim.remapping.scratch_field_oc3, csf.F_runoff, sim.remapping) # runoff
     remapped_runoff = OC.interior(sim.remapping.scratch_field_oc3, :, :, 1)
 
-    # Rain and runoff drain through ice while snow can accumulate there
-    freshwater_flux =
-        remapped_P_liq .+ (1.0 .- ice_concentration) .* remapped_P_snow .+ remapped_runoff
+    # The ocean melts the snow that falls on open water
+    ℒᶠ = sim.ocean_properties.latent_heat_of_fusion
+    OC.interior(oc_flux_T, :, :, 1) .-=
+        ℒᶠ .* (1 .- ice_concentration) .* remapped_P_snow ./
+        (reference_density * heat_capacity)
 
-    # Note the negative sign here to account for the sign change from precipitation to salinity flux
-    OC.interior(oc_flux_S, :, :, 1) .-=
-        OC.interior(sim.ocean.model.tracers.S, :, :, Nz) .* freshwater_flux ./
-        reference_density
+    # Rain and runoff drain through ice while snow can accumulate there. The freshwater
+    # enters at the sea surface temperature.
+    Jʷ = OC.interior(sim.surface_forcing.η, :, :, 1)
+    Jʷ .= remapped_P_liq .+ (1 .- ice_concentration) .* remapped_P_snow .+ remapped_runoff
+    Jʷ ./= -reference_density
+    OC.interior(sim.surface_forcing.freshwater_heat_content, :, :, 1) .=
+        OC.interior(sim.ocean.model.tracers.T, :, :, Nz) .* Jʷ
     return nothing
 end
 
 """
     push_exchange_radiation_to_ocean!(sim::OceananigansSimulation, csf)
 
-Exchange-grid form of the radiative and freshwater part of
-[`FieldExchanger.update_sim!`](@ref): gather the downwelling radiation,
-precipitation, and runoff onto the polygons, weight radiation and snow by the
-open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto the
-tracer flux BCs.
-Only wet polygons exist, so dry cells receive exactly nothing. Assumes the
-tracer flux BCs have just been zeroed.
+Exchange-grid form of [`FieldExchanger.update_sim!`](@ref): gather the downwelling
+radiation, precipitation, runoff, and air pressure onto the polygons, weight radiation
+and snow by the open-water fraction `(1 - SIC)` *per polygon*, and scatter the result onto
+the absorbed shortwave, the temperature flux, the freshwater flux, and the barotropic
+potential. Only wet polygons exist, so dry cells receive exactly nothing. Assumes the
+temperature flux has just been zeroed.
 """
 NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimulation, csf)
     remapping = sim.remapping
@@ -1020,19 +1093,14 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     ρ_ref = FT(sim.ocean_properties.reference_density)
     c_p = FT(sim.ocean_properties.heat_capacity)
     σ = FT(sim.ocean_properties.σ)
-    C_to_K = FT(sim.ocean_properties.C_to_K)
     α_direct = FT(Interfacer.get_field(sim, Val(:surface_direct_albedo))) # scalar
     α_diffuse = FT(Interfacer.get_field(sim, Val(:surface_diffuse_albedo))) # scalar
     ϵ = FT(Interfacer.get_field(sim, Val(:emissivity))) # scalar
 
     # `update_sim!` runs before `compute_surface_fluxes!` in a coupling step,
     # so the surface state gathered there is one step stale here: re-gather.
-    gather_cells_to_polys!(
-        fs.T_sfc,
-        eg,
-        vec(OC.interior(sim.ocean.model.tracers.T, :, :, Nz)),
-    )
-    fs.T_sfc .+= C_to_K
+    θ = surface_temperature!(remapping.scratch_field_oc3, sim)
+    gather_cells_to_polys!(fs.T_sfc, eg, vec(OC.interior(θ, :, :, 1)))
     gather_cells_to_polys!(fs.sic, eg, vec(OC.interior(sim.ice_concentration, :, :, 1)))
     gather_nodes_to_polys!(fs.SW_d, eg, se_nodal_vec(csf.SW_d))
     SW_d_diffuse = fs.scratch2
@@ -1041,35 +1109,45 @@ NVTX.@annotate function push_exchange_radiation_to_ocean!(sim::OceananigansSimul
     gather_nodes_to_polys!(fs.P_liq, eg, se_nodal_vec(csf.P_liq))
     gather_nodes_to_polys!(fs.P_snow, eg, se_nodal_vec(csf.P_snow))
 
-    # TODO: Note, SW radiation penetrates the surface. Right now, we just put
-    # everything on the surface, but later we will need to account for this.
     # The direct beam is reflected with the direct albedo and the diffuse part with the
-    # diffuse albedo.
+    # diffuse albedo, and the rest is absorbed below the surface.
     @. fs.scratch1 =
-        (1 - fs.sic) * (
-            -(1 - α_direct) * (fs.SW_d - SW_d_diffuse) - (1 - α_diffuse) * SW_d_diffuse -
-            ϵ * (fs.LW_d - σ * fs.T_sfc^4)
-        ) / (ρ_ref * c_p)
+        -(1 - fs.sic) *
+        ((1 - α_direct) * (fs.SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse) /
+        (ρ_ref * c_p)
+    shortwave_cells = vec(OC.interior(sim.surface_forcing.shortwave, :, :, 1))
+    scatter_polys_to_cells!(shortwave_cells, eg, fs.scratch1)
+    mirror_fold_partners!(shortwave_cells, grid)
+
+    # The ocean also melts the snow that falls on open water
+    ℒᶠ = FT(sim.ocean_properties.latent_heat_of_fusion)
+    @. fs.scratch1 =
+        -(1 - fs.sic) * (ϵ * (fs.LW_d - σ * fs.T_sfc^4) + ℒᶠ * fs.P_snow) / (ρ_ref * c_p)
     rad_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
     scatter_polys_to_cells!(rad_cells, eg, fs.scratch1)
     mirror_fold_partners!(rad_cells, grid)
-    oc_flux_T = surface_flux(sim.ocean.model.tracers.T)
+    oc_flux_T = sim.surface_forcing.T
     OC.interior(oc_flux_T, :, :, 1) .+= OC.interior(remapping.scratch_field_oc3, :, :, 1)
 
     runoff = fs.scratch2
     gather_nodes_to_polys!(runoff, eg, se_nodal_vec(csf.F_runoff))
 
-    # Rain and runoff drain through ice while snow can accumulate there. Note the
-    # negative sign below to account for the sign change from precipitation to
-    # salinity flux.
-    @. fs.scratch1 = (fs.P_liq + (1 - fs.sic) * fs.P_snow + runoff) / ρ_ref
-    precip_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
-    scatter_polys_to_cells!(precip_cells, eg, fs.scratch1)
-    mirror_fold_partners!(precip_cells, grid)
-    oc_flux_S = surface_flux(sim.ocean.model.tracers.S)
-    OC.interior(oc_flux_S, :, :, 1) .-=
-        OC.interior(sim.ocean.model.tracers.S, :, :, Nz) .*
-        OC.interior(remapping.scratch_field_oc3, :, :, 1)
+    # Rain and runoff drain through ice while snow can accumulate there. The freshwater
+    # enters at the sea surface temperature.
+    @. fs.scratch1 = -(fs.P_liq + (1 - fs.sic) * fs.P_snow + runoff) / ρ_ref
+    freshwater_cells = vec(OC.interior(remapping.scratch_field_oc3, :, :, 1))
+    scatter_polys_to_cells!(freshwater_cells, eg, fs.scratch1)
+    mirror_fold_partners!(freshwater_cells, grid)
+    Jʷ = OC.interior(sim.surface_forcing.η, :, :, 1)
+    Jʷ .= OC.interior(remapping.scratch_field_oc3, :, :, 1)
+    OC.interior(sim.surface_forcing.freshwater_heat_content, :, :, 1) .=
+        OC.interior(sim.ocean.model.tracers.T, :, :, Nz) .* Jʷ
+
+    gather_nodes_to_polys!(fs.scratch1, eg, se_nodal_vec(csf.P_atmos))
+    potential_cells = vec(OC.interior(sim.surface_forcing.barotropic_potential, :, :, 1))
+    scatter_polys_to_cells_normalized!(potential_cells, eg, fs.scratch1)
+    mirror_fold_partners!(potential_cells, grid)
+    potential_cells ./= ρ_ref
     return nothing
 end
 

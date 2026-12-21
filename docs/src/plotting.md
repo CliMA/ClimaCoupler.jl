@@ -142,6 +142,14 @@ Plotting.debug
 Plotting.debug_plot_fields
 Plotting.debug_plot!
 Plotting.plot_global_conservation
-Plotting.compute_leaderboard
-Plotting.compute_pfull_leaderboard
+Plotting.make_all_plots
+Plotting.make_bias_plots
+Plotting.make_leaderboard_plot
+Plotting.make_pressure_level_bias_plots
+Plotting.make_lat_pressure_bias_plots
+Plotting.plot_bias_map!
+Plotting.plot_zonal_means!
+Plotting.plot_rmse_boxplot!
+Plotting.plot_leaderboard!
+Plotting.plot_lat_pressure_bias!
 ```

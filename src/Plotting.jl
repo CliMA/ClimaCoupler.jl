@@ -13,6 +13,7 @@ import ClimaAnalysis as CAN
 import Dates
 
 import ..Interfacer
+import ..SimOutput
 
 export postprocess
 
@@ -30,9 +31,23 @@ function print_extrema end
 
 function plot_global_conservation end
 
-function compute_leaderboard end
+function make_bias_plots end
 
-function compute_pfull_leaderboard end
+function make_leaderboard_plot end
+
+function make_pressure_level_bias_plots end
+
+function make_lat_pressure_bias_plots end
+
+function plot_bias_map! end
+
+function plot_zonal_means! end
+
+function plot_rmse_boxplot! end
+
+function plot_leaderboard! end
+
+function plot_lat_pressure_bias! end
 
 # Maps required packages (as a tuple) to the functions provided by that extension
 extension_fns = [
@@ -44,8 +59,15 @@ extension_fns = [
         :debug_plot!,
         :print_extrema,
         :plot_global_conservation,
-        :compute_leaderboard,
-        :compute_pfull_leaderboard,
+        :make_bias_plots,
+        :make_leaderboard_plot,
+        :make_pressure_level_bias_plots,
+        :make_lat_pressure_bias_plots,
+        :plot_bias_map!,
+        :plot_zonal_means!,
+        :plot_rmse_boxplot!,
+        :plot_leaderboard!,
+        :plot_lat_pressure_bias!,
     ],
     (:Makie, :CairoMakie, :GeoMakie, :Poppler_jll, :Printf, :Oceananigans) =>
         [:debug_plot!, :print_extrema],
@@ -75,6 +97,56 @@ function __init__()
             end
         end
     end
+end
+
+"""
+    make_all_plots(
+        model_eval::SimOutput.CoupledModelEvaluation,
+        output_dir::AbstractString,
+    )
+
+Save the standard figures comparing the simulation against observations to
+`output_dir`, which is created if it doesn't exist. See
+[Making the standard plots](@ref) for the list of figures.
+"""
+function make_all_plots(
+    model_eval::SimOutput.CoupledModelEvaluation,
+    output_dir::AbstractString,
+)
+    mkpath(output_dir)
+    for (group, short_names) in get_compare_vars_biases_groups()
+        make_bias_plots(
+            model_eval,
+            joinpath(output_dir, "bias_$(group)_annual.png"),
+            short_names,
+        )
+        make_bias_plots(
+            model_eval,
+            joinpath(output_dir, "bias_$(group)_seasonal.png"),
+            short_names;
+            seasons = ["MAM", "JJA", "SON", "DJF"],
+        )
+    end
+    make_leaderboard_plot(model_eval, joinpath(output_dir, "bias_leaderboard.png"))
+
+    pressure_output = SimOutput.get_short_names_monthly_averages(
+        model_eval.diagnostics_path;
+        pressure_coords = true,
+    )
+    pressure_short_names = filter(in(pressure_output), get_compare_vars_biases_pfull())
+    if !isempty(pressure_short_names)
+        make_pressure_level_bias_plots(
+            model_eval,
+            joinpath(output_dir, "bias_pfull_levels.png"),
+            pressure_short_names,
+        )
+        make_lat_pressure_bias_plots(
+            model_eval,
+            joinpath(output_dir, "bias_pfull_lat.png"),
+            pressure_short_names,
+        )
+    end
+    return nothing
 end
 
 """
@@ -140,12 +212,9 @@ function postprocess(cs::Interfacer.CoupledSimulation; conservation_softfail = f
 
     # Leaderboard requires global spatial data; skip in column / SCM mode.
     if !Interfacer.is_column_mode(cs)
-        simdir = CAN.SimDir(atmos_output_dir)
+        simdir = CAN.SimDir(atmos_output_dir; cache = false)
         first_1M_tuple = find_first_1M_tuple(simdir)
         if !isempty(simdir) && !isnothing(first_1M_tuple)
-            # We need pressure to compute the leaderboard.
-            pressure_in_output = "pfull" in CAN.available_vars(simdir)
-
             # Make sure we have enough data to compute the leaderboard.
             short_name, reduction, period, coord_type = first_1M_tuple
             var_1M = get(simdir; short_name, reduction, period, coord_type)
@@ -153,12 +222,11 @@ function postprocess(cs::Interfacer.CoupledSimulation; conservation_softfail = f
             end_date = last(CAN.dates(var_1M))
             spinup = 3
             if end_date >= start_date + Dates.Month(spinup)
-                leaderboard_base_path = artifacts_dir
-                compute_leaderboard(leaderboard_base_path, atmos_output_dir, spinup)
-                pressure_in_output && compute_pfull_leaderboard(
-                    leaderboard_base_path,
-                    atmos_output_dir,
-                    spinup,
+                model_eval = SimOutput.CoupledModelEvaluation(atmos_output_dir; spinup)
+                make_all_plots(model_eval, artifacts_dir)
+                SimOutput.write_rmses(
+                    joinpath(artifacts_dir, "leaderboard_rmse.csv"),
+                    model_eval,
                 )
             end
         end
@@ -188,6 +256,95 @@ function postprocess(cs::Interfacer.CoupledSimulation; conservation_softfail = f
         map(diag -> close(diag.output_writer), cs.diags_handler.scheduled_diagnostics)
 
     return nothing
+end
+
+"""
+    get_compare_vars_biases_groups()
+
+Return an array of pairs of a group name and an array of short names.
+
+This determines which variables are grouped on the bias plots, which are named after their
+group.
+"""
+function get_compare_vars_biases_groups()
+    compare_vars_biases_groups = [
+        "water" => ["pr", "prw", "clt"],
+        "toa" => ["rsdt", "rsut", "rlut"],
+        "surface_radiation" => ["rsds", "rsus", "rlds", "rlus"],
+        "clear_sky" => ["rsutcs", "rlutcs", "rsdscs", "rsuscs", "rldscs"],
+        "surface" => ["ts", "hfss", "hfls"],
+    ]
+    return compare_vars_biases_groups
+end
+
+"""
+    get_compare_vars_biases_plot_extrema()
+
+Return a dictionary mapping short names to the color ranges of their bias maps,
+as `(low, high)`. See the "Color ranges" section of the "Leaderboard" page in the
+ClimaCoupler documentation.
+"""
+function get_compare_vars_biases_plot_extrema()
+    compare_vars_biases_plot_extrema = Dict(
+        "pr" => (-5.0, 5.0),
+        "rsdt" => (-2.0, 2.0),
+        "rsut" => (-50.0, 50.0),
+        "rlut" => (-50.0, 50.0),
+        "rsutcs" => (-20.0, 20.0),
+        "rlutcs" => (-20.0, 20.0),
+        "rsds" => (-50.0, 50.0),
+        "rsus" => (-10.0, 10.0),
+        "rlds" => (-50.0, 50.0),
+        "rlus" => (-50.0, 50.0),
+        "rsdscs" => (-10.0, 10.0),
+        "rsuscs" => (-10.0, 10.0),
+        "rldscs" => (-20.0, 20.0),
+        "hfss" => (-50.0, 50.0),
+        "hfls" => (-50.0, 50.0),
+        "ts" => (-5.0, 5.0),
+        "prw" => (-10.0, 10.0),
+        "clt" => (-50.0, 50.0),
+    )
+    return compare_vars_biases_plot_extrema
+end
+
+"""
+    get_compare_vars_biases_plot_extrema_pfull()
+
+Return a dictionary mapping short names to the color ranges of their bias maps at
+a pressure level, as `(low, high)`. See the "Color ranges" section of the
+"Leaderboard" page in the ClimaCoupler documentation.
+"""
+function get_compare_vars_biases_plot_extrema_pfull()
+    compare_vars_biases_plot_extrema = Dict("ta" => (-5.0, 5.0), "hur" => (-40.0, 40.0))
+    return compare_vars_biases_plot_extrema
+end
+
+"""
+    get_compare_vars_biases_heatmap_extrema_pfull()
+
+Return a dictionary mapping short names to the color ranges of their
+latitude–pressure bias plots, as `(low, high)`. See the "Color ranges" section
+of the "Leaderboard" page in the ClimaCoupler documentation.
+"""
+function get_compare_vars_biases_heatmap_extrema_pfull()
+    compare_vars_biases_heatmap_extrema =
+        Dict("ta" => (-10.0, 10.0), "hur" => (-40.0, 40.0), "hus" => (-1.0, 1.0))
+    return compare_vars_biases_heatmap_extrema
+end
+
+"""
+    get_compare_vars_biases_pfull()
+
+Return the short names of the variables compared on pressure levels. This is used by the
+function `make_all_plots`, which plots those that the simulation output has on pressure
+levels, in this order, as the rows of the pressure-level figures.
+
+To add a variable, add its short name here, and its loaders to `get_sim_var_in_pfull_dict`
+and `get_obs_var_in_pfull_dict`.
+"""
+function get_compare_vars_biases_pfull()
+    return ["ta", "hus", "hur"]
 end
 
 end

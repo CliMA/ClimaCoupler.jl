@@ -21,6 +21,18 @@ Julia 1.11 / CUDA 5.11 / ClimaCore 0.16.
 * Within the 61-minute setup: inference 18.8 min, LLVM codegen 34.5 min. SnoopCompile sees
   inference only, so it misses the larger half; sampling C frames is needed to see codegen.
 
+Same configuration on Julia 1.13 / CUDA 6.4.1 / ClimaAtmos 0.44, traced against the warmup
+images (`--trace-compile`, so the wall times carry tracing overhead):
+
+| phase | wall | of which compilation |
+|---|---:|---:|
+| package loading | 593 s | 1.0 s |
+| `CoupledSimulation(...)` | 186 s | 14.5 s |
+| first `step!` | 100 s | 0.5 s |
+
+Package loading is now the largest term and is **not** compilation: it is the cost of
+reading ~2.7 GB of images. Splitting into more images does not change it; total bytes does.
+
 ## Package image size limit (~2 GiB)
 
 Code in a package image references the serialized blob through 32-bit ELF relocations
@@ -90,9 +102,44 @@ yields an image the run cannot use, and the run silently recompiles.
 * `FLOAT_TYPE` and `topography` are set in the coupler config; without them, a standalone
   atmosphere workload defaults to `Float32` and `Val{:NoWarp}`. The atmosphere config
   replicates them, and `check_config_drift.jl` checks them against the coupled config.
-* A fresh resolve of this environment can pick newer versions than `experiments/CMIP` (e.g.
-  ClimaCore 1.0.8 against 1.0.5), so the manifest is seeded from CMIP's and
-  `check_version_drift.jl` checks that the two agree.
+* **Simulation duration is a type input.** ClimaAtmos picks its default diagnostics from
+  the run's *duration* (`frequency_averages` in `src/diagnostics/default_diagnostics.jl`),
+  bucketed at 1 hour, 1 day, 30 days and 90 days. Those accumulators are fields of the
+  diagnostics handler, which is part of the `CoupledSimulation` type. A warmup `t_end` in
+  a lower bucket than production's produced a type differing in 1 of 17 parameters --
+  49 KB in an 18.8 MB type -- and every method specialised on it recompiled:
+
+  | | short `t_end` | production `t_end` |
+  |---|---:|---:|
+  | residual compile at launch | 414.8 s | **16.2 s** |
+  | signatures > 1 MB | 240, costing 389.4 s | 49, costing 1.3 s |
+
+  Both configs therefore carry production's `t_end`. `CMIPWarmup` shortens `cs.tspan[end]`
+  after construction instead, which keeps the type: `tspan` is a `Vector{ITime}`, and the
+  number is not a type parameter.
+
+* A fresh resolve of this environment can pick newer versions than `experiments/CMIP`, so
+  the manifest is seeded from CMIP's. The warmup is then **pinned** to that manifest --
+  `pin.toml` records which one -- and re-seeded on the monthly sprint-review cadence rather
+  than tracking CMIP continuously. A drifted warmup gives no speedup at all, since Julia
+  discards an image whose dependencies moved, so `check_version_drift.jl` still reports it;
+  it does not gate, because between reviews drift is the expected state. See the README.
+
+## Julia cache flags
+
+An image is only loaded by a process whose cache flags match. `Base.CacheFlags()` covers
+`use_pkgimages`, `debug_level`, `check_bounds`, `inline` and `opt_level`, and
+`check_bounds` is compared exactly.
+
+* These images are built with `check_bounds=0`. A process passing `--check-bounds=yes`
+  **rejects every one of them**, silently: Julia rebuilds, the run proceeds, and the only
+  symptom is a launch that was meant to be fast and wasn't.
+* `-O0` is fine. A cache built at a higher optimisation level legitimately serves a
+  lower-optimisation request; `check_bounds` has no such rule.
+* Measured against a good build: default flags, all seven usable; `-O0`, all seven usable;
+  `--check-bounds=yes`, all seven rejected; `-O0 --check-bounds=yes`, all seven rejected.
+* This cannot be caught by the drift checks, which read files. It is a property of the
+  consuming process, so `use_warmup.jl` asks `Base.isprecompiled` at launch instead.
 
 ## Build and run cost
 

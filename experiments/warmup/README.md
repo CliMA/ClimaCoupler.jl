@@ -15,8 +15,12 @@ dependency of `experiments/CMIP` or `experiments/AMIP`.
 ```bash
 # 1. Build. CUDA is required (otherwise the images hold CPU code); one task at a time,
 #    since each build holds a ~9 GB simulation on the GPU.
+#    `allow_autoprecomp=false` keeps instantiate from precompiling on its own, so the
+#    build happens once, under the settings below. The kwarg is not `precompile=false`,
+#    which does not exist and fails with a `FieldError`.
 CLIMACOMMS_DEVICE=CUDA JULIA_NUM_PRECOMPILE_TASKS=1 \
-  julia --project=experiments/warmup -e 'using Pkg; Pkg.instantiate(); Pkg.precompile()'
+  julia --project=experiments/warmup \
+  -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); Pkg.precompile(timing=true)'
 
 # 2. Check. Always run: a failed workload does not fail Pkg.precompile().
 julia --project=experiments/warmup experiments/warmup/check_warmup.jl
@@ -186,5 +190,17 @@ over the size limit (stale on disk despite `status = ok`), and an image that cac
 nothing. Fix the lowest failing package in the table first, since the packages above it then
 cache its code themselves. Delete the affected images before rebuilding: Pkg considers an
 image from a failed workload up to date.
+
+Three ways a build reports success without having built anything:
+
+* **`Pkg.precompile` exits 0 when an *extension* fails to precompile.** Extensions are
+  optional, so Pkg treats it as a warning -- but a package that imports the extension's
+  trigger set then fails hard, and the workloads above it never run. Grep the build log
+  for `✗`, `not available with flags` and `Method overwriting` rather than trusting the
+  exit code.
+* **`workload_report.txt` is not rewritten when the workload does not run.** A stale
+  `status = ok` from a previous build reads exactly like a fresh one. Check its mtime.
+* **A caught workload failure leaves a current-looking image.** Pkg will never rebuild it;
+  delete it first, as above.
 
 Timings, image sizes and limits are in [`precompile_info.md`](precompile_info.md).

@@ -1,50 +1,42 @@
 # ClimaCoupler Calibration Experiments
 
 The `amip` experiment calibrates parameters of the coupled AMIP model against
-satellite observations. A config file builds one
-`CalibrationTools.CalibrateConfig` named `CALIBRATE_CONFIG`, which holds the
-whole experiment: the model YAML file, the loss fields, the dates, the priors and the run settings. The loss fields are one `CalibrationTools.Observable` each:
+satellite observations. A config file builds one `CalibrationTools.CalibrateConfig` named
+`CALIBRATE_CONFIG`, which holds the whole experiment: the model YAML file, the loss fields,
+the dates, the priors, and the run settings. The loss fields are one
+`CalibrationTools.Observable` each:
 
 ```julia
 observables = [
-    Observable(
+    CalibrationTools.Observable(
         name = "swcre",
-        reduce = seasonal_average ∘ zonal_average,
+        reduce = CalibrationTools.seasonal_average ∘ CalibrationTools.zonal_average,
         model_error_fraction = 0.3,
     ),
-    Observable(
+    CalibrationTools.Observable(
         name = "rtmt",
-        reduce = seasonal_average ∘ global_mean,
+        reduce = CalibrationTools.seasonal_average ∘ CalibrationTools.global_mean,
         noise_sd = 0.2,
     ),
-],
+]
 ```
 
-`reduce` is any function from an `OutputVar` to an `OutputVar`, applied to the
-observations and the model output alike (`mask_and_reduce` in `preprocessing.jl`):
-`zonal_average`, `global_mean`, your own, or a composition such as
-`seasonal_average ∘ zonal_average` for seasonal means. Maps take
-`model_error_fraction`, the model error as a fraction of the observed mean
-(`make_observation_vector` in `generate_observations.jl`). A global mean takes
-`noise_sd`, which sets its weight against the maps. Comment out an entry to drop
-a field. Observations and model output stay in physical units. See the
-`Observable` and `CalibrateConfig` docstrings for every setting.
+`reduce` maps an `OutputVar` to an `OutputVar` on each `[start, stop)` window of the
+observations and model output (`CalibrationTools.reduce_window`). See the `Observable`
+and `CalibrateConfig` docstrings for error scales, `effective_entries`, and date windows.
 
-To calibrate on a new field, add its observation's loader to
-`default_data_loader` and, if the model does not output it directly in the same
-units, a `model_var` method, both in `src/CalibrationTools.jl`.
+To calibrate on a new field, add its observation loader to `default_data_loader` and, if
+needed, a `model_var` method in `src/CalibrationTools.jl`.
 
 ## Configs:
 
-- `son2010_cre_toa.jl`: the default. swcre and lwcre zonal means plus the global
-  net TOA flux (`rtmt`), SON 2010 seasonal means, 2 iterations, members from
-  2010-07-01 to 2010-12-01, noise estimated over SON 2001-2010.
-- `pipeline_test.jl`: an end-to-end test that runs a single iteration using `ta`
-  and `hur` observations of October 2010. To use this config, you
-  should set the environment variable `TEST_CALIBRATION` to anything before
-  generating the observations and starting the calibration. It runs the
-  ensemble members one after another on the CPU in the current process, so it
-  needs no workers or job submissions.
+- `year2010_rsut_rlut_pr.jl`: default. One-year calibration on rsut, rlut, and pr
+  (Dec 2009 to Nov 2010, 1 month spinup, covariance over Dec 2000 to Nov 2023) split into
+  global mean, annual pattern, and seasonal cycle with `effective_entries = 29` each.
+- `pipeline_test.jl`: single-iteration CPU smoke test on October 2010 `ta` and `hur`
+  (enable with `TEST_CALIBRATION=1`).
+
+Set `CALIBRATION_CONFIG` to run another config file.
 
 ## Running a calibration
 

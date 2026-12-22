@@ -9,6 +9,11 @@
 # completing one iteration will catch most errors with the full calibration
 # pipeline
 
+using Dates: DateTime, Day
+import ClimaCoupler
+import ClimaCoupler: CalibrationTools
+import EnsembleKalmanProcesses.ParameterDistributions as PD
+
 const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
     # Coarse h_elem for the CI smoke test only
     config_file = joinpath(
@@ -21,12 +26,12 @@ const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
     observables = [
         CalibrationTools.Observable(
             name = "ta",
-            reduce = zonal_average,
+            reduce = CalibrationTools.zonal_average,
             model_error_fraction = 0.05,
         ),
         CalibrationTools.Observable(
             name = "hur",
-            reduce = zonal_average,
+            reduce = CalibrationTools.zonal_average,
             model_error_fraction = 0.05,
         ),
     ],
@@ -34,13 +39,12 @@ const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
     n_iterations = 1,
     # October 2010 has initial conditions in the wxquest_initial_conditions artifact. The
     # noise covariance is the spread over ten Octobers; identical dates would give none.
-    sample_date_ranges = [(DateTime(2010, 10, 1), DateTime(2010, 10, 1))],
-    covariance_date_ranges = [(DateTime(y, 10, 1), DateTime(y, 10, 1)) for y in 2001:2010],
-    extend = Month(1),
+    sample_date_ranges = [(DateTime(2010, 10, 1), DateTime(2010, 11, 1))],
+    covariance_date_ranges = [(DateTime(y, 10, 1), DateTime(y, 11, 1)) for y in 2001:2010],
     spinup = Day(0),
     # On Derecho, it is preferable to save the calibration output to scratch.
     output_dir = joinpath(pkgdir(ClimaCoupler), "amip_calibration"),
-    priors = EKP.combine_distributions([
+    priors = PD.combine_distributions([
         PD.constrained_gaussian("precipitation_timescale", 1200, 300, 300, 2400),
     ]),
     worker_walltime = 60,

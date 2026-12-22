@@ -86,9 +86,16 @@ steps:
       # cache. This check holds even under UPSTREAM_PACKAGES: configs do not change there.
       - echo "--- Check the warmup configs against production"
       - "julia -O0 --project=experiments/CMIP/ experiments/warmup/check_config_drift.jl"
+      # The version check reports whether the warmup images would still be used by a
+      # run in experiments/CMIP. It does not fail on a pending re-sync: the warmup is
+      # pinned and re-seeded on the monthly sprint-review cadence, so drift is the
+      # expected state in between and failing here would redden unrelated PRs. It does
+      # fail on a missing pin, a violated floor, or manifests that disagree although
+      # CMIP has not moved. Run it with `--strict` at the sprint review to enforce.
+      #
       # `UPSTREAM_PACKAGES` deliberately moves the CMIP environment off the registered
-      # versions, which the warmup environment does not follow, so the version check
-      # would fail by design.
+      # versions, which the warmup environment does not follow, so even the report
+      # would be meaningless there.
       - |
         if [ -n "$${UPSTREAM_PACKAGES:-}" ]; then
           echo "--- Skipping the version drift check: UPSTREAM_PACKAGES moves the CMIP environment on purpose"

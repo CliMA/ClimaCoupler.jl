@@ -1,0 +1,12 @@
+# The experiments/CMIP manifest this warmup environment was seeded from.
+#
+# `check_version_drift.jl` reads this to tell "CMIP has moved on since
+# the pin", which is expected between sprint reviews, from "the two
+# manifests disagree although CMIP has not moved", which means one of
+# them was hand-edited and the images match neither.
+#
+# Written by experiments/warmup/sync_warmup_env.jl. Do not edit by hand:
+# the hash has to name a manifest that was actually copied.
+
+synced_on = "2026-12-22"
+cmip_manifest_sha256 = "5d23182b1c1baaa82190dcb51ab137c18040b8295ab6f25e9ae44ba8903fcf7b"

@@ -39,13 +39,9 @@ A run that compiles different code silently recompiles from scratch.
   topography, gravity-wave model, ...) are part of the compiled types.
 * **Vertical resolution.** `z_elem` is a type parameter (`Nv` in `VIJFH{FT, Nv, ...}`), so
   there is no `z_elem` override.
-* **Package versions.** `Manifest-v1.13.toml` is `experiments/CMIP/Manifest-v1.13.toml` plus
-  the warmup packages. When the CMIP manifest changes, re-seed and rebuild:
-
-  ```bash
-  cp experiments/CMIP/Manifest-v1.13.toml experiments/warmup/Manifest-v1.13.toml
-  julia --project=experiments/warmup -e 'using Pkg; Pkg.resolve()'
-  ```
+* **Package versions.** `Manifest-v1.13.toml` is `experiments/CMIP/Manifest-v1.13.toml`
+  plus the warmup packages, *pinned* to one known CMIP manifest rather than tracking it
+  continuously. `pin.toml` records which one. See "Keeping up with experiments/CMIP".
 
 * **Julia's cache flags.** Images are built with `check_bounds=0`, so a run passing
   `--check-bounds=yes` rejects every one of them. Every CMIP job in
@@ -63,6 +59,49 @@ Julia rebuilds, which re-runs every workload for ~95 min, and the run then proce
 normally, so the only symptom is a launch that was meant to be fast and wasn't.
 `use_warmup.jl` asks `Base.isprecompiled` first -- it loads nothing, costs no measurable
 time, and answers for this process -- and errors instead, naming what it would rebuild.
+
+## Keeping up with experiments/CMIP
+
+The warmup environment is re-seeded from `experiments/CMIP` on the **monthly
+sprint-review cadence**, not on every change there, and is pinned in between.
+
+The reason is that CMIP's manifest moves whenever CompatHelper or a feature PR lands.
+Chasing each move would mean re-seeding, rebuilding (~95 min on a GPU) and re-verifying
+every time, and until somebody did, the warmup check would be red on every unrelated
+PR. Batching that into the sprint review keeps the work proportionate to its value.
+
+Pinning also buys insulation. On 2026-12-22, CMIP picked up ConservativeRegridding
+0.2.24, whose Oceananigans extension defines a method Oceananigans' own extension
+already defines; Julia forbids method overwriting during precompilation, so the
+extension cannot be built and nothing that imports the CMIP trigger set can be
+precompiled at all. A pinned warmup is unaffected until someone chooses to move.
+
+The cost of pinning is that a drifted warmup gives no speedup: Julia validates a package
+image against its dependencies, so a run on versions the images were not built against
+discards all of them and recompiles. `check_version_drift.jl` reports this but does not
+fail on it, because between sprint reviews it is the expected state:
+
+```bash
+# report (CI): says whether the images would be used, exits 0 on a pending re-sync
+julia --project=experiments/CMIP experiments/warmup/check_version_drift.jl
+
+# enforce (sprint review): same report, non-zero while a re-sync is outstanding
+julia --project=experiments/CMIP experiments/warmup/check_version_drift.jl --strict
+```
+
+It still fails outright on a missing pin, a violated version floor, and on manifests that
+disagree *although CMIP has not moved* -- which means one of them was edited by hand, so
+the images match neither environment.
+
+Re-seeding is one command, which also records the new pin:
+
+```bash
+julia --project=experiments/CMIP experiments/warmup/sync_warmup_env.jl
+```
+
+Then rebuild (step 1) and verify (`check_warmup.jl`, `use_warmup.jl`). Re-seeding alone
+leaves the images built against the old versions, so it is not finished until they are
+rebuilt.
 
 ## Where the images can run
 

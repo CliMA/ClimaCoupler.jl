@@ -4,7 +4,6 @@ atmos_config_file: "experiments/warmup/configs/atmos_warmup.yml"
 checkpoint_dt: "360secs"
 coupler_diagnostics_period: "360secs"
 coupler_diagnostics_reduction: "average"
-coupler_toml: ["toml/amip_progedmf_1m.toml"]
 dt_atmos: "120secs" # 2 minutes
 dt_cloud_fraction: "120secs"
 dt_cpl: "120secs" # 2 minutes
@@ -25,7 +24,6 @@ ocean_grid: "orca"
 ocean_diagnostic_interval: "360secs"
 ocean_diagnostic_mode: "average"
 output_default_diagnostics: true
-rmse_check: false
 seaice_diagnostic_interval: "360secs"
 seaice_diagnostic_mode: "average"
 start_date: "20100101"

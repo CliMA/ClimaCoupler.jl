@@ -26,6 +26,13 @@ const ATMOS_EXPECTED = Dict(
     # and shorten the run by other means, so any difference here is real drift.
     # The coupler applies these itself in `get_atmos_config_dict`, so a standalone
     # atmosphere workload has to replicate them or it caches the wrong types.
+    # Production's atmosphere config was changed on 2026-12-17: `dt` went to 360secs and
+    # `dt_cloud_fraction` was dropped. Neither reaches a coupled run -- the coupled config
+    # supplies both and is merged over the atmosphere config, and `parse_component_dts!`
+    # deletes `dt` outright in favour of `dt_atmos`. So the warmup atmosphere tracks the
+    # coupled config here, and `coupler_override_drift` cross-checks it against that.
+    "dt" => "coupler override",
+    "dt_cloud_fraction" => "coupler override",
     "surface_setup" => "coupler override",
     "toml" => "coupler override",
     "albedo_model" => "coupler override",
@@ -38,12 +45,11 @@ const ATMOS_EXPECTED = Dict(
 
 const CMIP_EXPECTED = Dict(
     "atmos_config_file" => "points at the warmup atmosphere config",
-    "rmse_check" => "only gates `postprocess`, which the workload never reaches",
     # Shortened so every schedule fires at least once during the short run; `time_to_period`
     # maps all of these to `Dates.Millisecond`, so the schedule type is preserved.
     "checkpoint_dt" => "shortened so the schedule fires",
-    "coupler_diagnostics_period" => "shortened so the schedule fires",
     "dt_cloud_fraction" => "shortened so the schedule fires",
+    "coupler_diagnostics_period" => "shortened so the schedule fires",
     "dt_rad" => "shortened so the schedule fires",
     "land_diagnostics_period" => "shortened so the schedule fires",
     "ocean_diagnostic_interval" => "shortened so the schedule fires",

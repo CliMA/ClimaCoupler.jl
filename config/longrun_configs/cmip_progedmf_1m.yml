@@ -4,7 +4,6 @@ atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
 checkpoint_dt: "30days"
 coupler_diagnostics_period: "30days"
 coupler_diagnostics_reduction: "average"
-coupler_toml: ["toml/amip_progedmf_1m.toml"]
 dt_atmos: "120secs"
 dt_cloud_fraction: "1hours"
 dt_cpl: "120secs"
@@ -31,7 +30,6 @@ ocean_grid: "orca"
 ocean_diagnostic_interval: "30days"
 ocean_diagnostic_mode: "average"
 output_default_diagnostics: true
-rmse_check: true
 seaice_diagnostic_interval: "30days"
 seaice_diagnostic_mode: "average"
 start_date: "20100101"

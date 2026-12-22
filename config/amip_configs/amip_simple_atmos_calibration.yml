@@ -1,0 +1,50 @@
+# AMIP counterpart of config/longrun_configs/cmip_simple_atmos.yml, for calibrating its
+# atmosphere. Clear-sky radiation is on for the cloud radiative effect diagnostics.
+FLOAT_TYPE: "Float32"
+
+### Grid ###
+h_elem: 16
+z_elem: 30
+z_max: 60000.0
+dz_bottom: 50.0
+dz_top: 8000.0
+topo_smoothing: true
+topography: "Earth"
+
+### Time and Simulation ###
+start_date: "20100701"
+initial_condition: "WeatherModel"
+t_end: "153days"
+dt: "300secs"
+dt_cpl: "300secs"
+checkpoint_dt: "900days"
+
+### Coupler ###
+mode_name: "amip"
+atmos_config_file: "config/atmos_configs/climaatmos_edonly.yml"
+coupler_toml: ["toml/simple_atmos.toml"]
+energy_check: false
+
+### Atmosphere ###
+aerosol_radiation: false
+dt_rad: "1hours"
+non_orographic_gravity_wave: false
+orographic_gravity_wave: ~
+prescribed_aerosols: []
+rad: "allskywithclear"
+radiation_reset_rng_seed: true
+surface_setup: "PrescribedSurface"
+time_varying_trace_gases: []
+
+### Land ###
+land_model: "integrated"
+
+### Diagnostics ###
+netcdf_output_at_levels: true
+output_default_diagnostics: false
+use_coupler_diagnostics: false
+use_land_diagnostics: false
+extra_atmos_diagnostics:
+  - short_name: [tas, pr, rsut, rsutcs, rlut, rlutcs, rsdt, lwp, clwvi, clivi]
+    period: monthly
+    reduction_time: average

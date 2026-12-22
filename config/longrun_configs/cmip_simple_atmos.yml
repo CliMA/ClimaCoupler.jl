@@ -4,9 +4,8 @@ atmos_config_file: "config/atmos_configs/climaatmos_edonly.yml"
 atmos_progress_interval: "7days"
 checkpoint_dt: "30days"
 coupler_diagnostics_period: "1months"
-coupler_toml: ["toml/amip_edonly.toml"]
+coupler_toml: ["toml/simple_atmos.toml"]
 dt_atmos: "300secs"
-dt_cloud_fraction: "1hours"
 dt_cpl: "300secs"
 dt_land: "300secs"
 dt_ocean: "900secs"
@@ -34,7 +33,7 @@ ocean_progress_interval: "7days"
 orographic_gravity_wave: ~
 perturb_initstate: false
 prescribed_aerosols: []
-rad: "allsky"
+rad: "allskywithclear"
 seaice_diagnostic_interval: "1months"
 seaice_progress_interval: "7days"
 start_date: "20100101"

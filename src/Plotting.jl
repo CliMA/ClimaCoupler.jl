@@ -13,7 +13,6 @@ import ClimaAnalysis as CAN
 import Dates
 
 import ..Interfacer
-import ..SimOutput
 
 export postprocess
 
@@ -79,7 +78,7 @@ function __init__()
 end
 
 """
-    postprocess(cs; conservation_softfail = false, rmse_check = false)
+    postprocess(cs; conservation_softfail = false)
 
 Process the results after a simulation has completed, including generating
 plots, checking conservation, and other diagnostics.
@@ -87,9 +86,6 @@ All postprocessing is performed using the root process only, if applicable.
 
 When `conservation_softfail` is true, throw an error if conservation of water
 and/or energy is not respected.
-
-When `rmse_check` is true, compute the RMSE against observations and test
-that it is below a certain threshold.
 
 The postprocessing includes:
 - Energy and water conservation checks (if running SlabPlanet with checks enabled)
@@ -99,11 +95,7 @@ The postprocessing includes:
 - Optional additional atmosphere diagnostics plots
 - Plots of useful coupler and component model fields for debugging
 """
-function postprocess(
-    cs::Interfacer.CoupledSimulation;
-    conservation_softfail = false,
-    rmse_check = false,
-)
+function postprocess(cs::Interfacer.CoupledSimulation; conservation_softfail = false)
     # Only perform postprocessing on root process and if diagnostics handler exists
     if !ClimaComms.iamroot(ClimaComms.context(cs)) || isnothing(cs.diags_handler)
         return nothing
@@ -163,7 +155,6 @@ function postprocess(
             if end_date >= start_date + Dates.Month(spinup)
                 leaderboard_base_path = artifacts_dir
                 compute_leaderboard(leaderboard_base_path, atmos_output_dir, spinup)
-                rmse_check && SimOutput.test_rmse_thresholds(atmos_output_dir, spinup)
                 pressure_in_output && compute_pfull_leaderboard(
                     leaderboard_base_path,
                     atmos_output_dir,

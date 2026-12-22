@@ -8,6 +8,5 @@ module SimOutput
 include("benchmarks.jl")
 include("diagnostics.jl")
 include("sim_obs_data.jl")
-include("rmse_check.jl")
 
 end

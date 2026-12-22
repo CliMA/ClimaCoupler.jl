@@ -91,12 +91,27 @@ function plot_bias_weekly(ekp, simdir, iteration; output_dir = simdir.simulation
                         # cmap_extrema,
                     )
                 end
-            else
+            elseif ClimaAnalysis.has_longitude(sim_var_t)
                 ClimaAnalysis.Visualize.plot_bias_on_globe!(
                     fig[i, 1],
                     sim_var_t,
                     era5_var_t;
                     cmap_extrema,
+                )
+            elseif ndims(sim_var_t.data) == 1
+                ClimaAnalysis.Visualize.line_plot1D!(
+                    fig[i, 1],
+                    sim_var_t;
+                    more_kwargs = Dict(:plot => Dict(:label => "model"), :axis => Dict()),
+                )
+                ax = GeoMakie.content(fig[i, 1][1, 1])
+                obs_dim = only(values(era5_var_t.dims))
+                GeoMakie.lines!(ax, obs_dim, era5_var_t.data; label = "observation")
+                GeoMakie.axislegend(ax)
+            else
+                GeoMakie.Label(
+                    fig[i, 1],
+                    "$sn: model $(sim_var_t.data[]), observation $(era5_var_t.data[])",
                 )
             end
         catch e

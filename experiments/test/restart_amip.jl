@@ -130,6 +130,12 @@ cs_two_steps2 = setup_and_run(two_steps)
             :mask_lw,                           # McICA cloud mask (longwave)
             :mask_sw,                           # McICA cloud mask (shortwave)
             :gpt_groups,                        # Per-solve g-point group workspaces
+            # ClimaAtmos post-step boxes
+            :cache_box,                         # Integrator cache (stage buffers)
+            :stage_state_ref,                   # Stage state `U`
+            :explicit_imp_stages,               # Implicit stage tendencies
+            :ros_fU_imp_ref,                    # Rosenbrock stage buffer
+            :increments,                        # Realized tendency recorder
         ],
     )
 

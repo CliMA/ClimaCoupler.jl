@@ -31,7 +31,9 @@ function prologue(config_dict::AbstractDict)
     # Mirrors `SimCoordinator._build_coupled_simulation`, which since #2242 layers the
     # component defaults in rather than leaving each component to find its own. Building
     # the dict from `coupler_toml` alone drops them, and ClimaLand then fails to find
-    # parameters it no longer carries, such as `f_over`.
+    # parameters it no longer carries, such as `f_over`. Production passes no
+    # `coupler_toml` today, so `parameter_files` is empty and only the defaults layer in --
+    # which is exactly why they have to be layered rather than assumed.
     default_files = reduce(
         vcat,
         Interfacer.default_parameter_files.((

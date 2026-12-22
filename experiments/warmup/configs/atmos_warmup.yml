@@ -44,8 +44,9 @@ surface_setup: "PrescribedSurface"
 t_end: "120days"
 time_varying_trace_gases: ["CO2", "O3"]
 # No `toml` key: since #2242 a coupled run builds one parameter set and rejects an
-# atmosphere `toml`. The parameter file lives in `cmip_warmup.yml` under `coupler_toml`,
-# and `build_sim` applies it to the standalone atmosphere runs.
+# atmosphere `toml`. Any parameter file belongs in `cmip_warmup.yml` under `coupler_toml`,
+# which `build_sim` applies to the standalone atmosphere runs. Production supplies none
+# since 2026-12-17, so there is nothing to apply at the moment.
 turbconv: "prognostic_edmfx"
 update_cache_every: stage
 viscous_sponge: true

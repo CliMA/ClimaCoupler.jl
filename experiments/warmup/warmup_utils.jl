@@ -30,10 +30,15 @@ Build the atmosphere simulation from `configs/atmos_warmup.yml`, writing output 
 function build_sim(outdir)
     cfg = YAML.load_file(config_path("atmos_warmup.yml"))
     cfg["output_dir"] = outdir
-    # The atmosphere config carries no `toml`: a coupled run rejects one (#2242), so the
-    # parameter file is kept in `cmip_warmup.yml` under `coupler_toml` and applied here.
-    # Reading it back means the standalone runs cache the parameters the coupled run uses,
-    # from one source, rather than a second copy that could drift.
+    # The atmosphere config carries no `toml`: a coupled run rejects one (#2242). Any
+    # parameter file belongs in `cmip_warmup.yml` under `coupler_toml`, and is applied
+    # here so the standalone runs cache the parameters the coupled run uses, from one
+    # source rather than a second copy that could drift.
+    #
+    # Production currently supplies none -- `coupler_toml` was removed from the coupled
+    # config and `toml/amip_progedmf_1m.toml` deleted on 2026-12-17 -- so `files` is
+    # empty and no `toml` is set. The path is kept because production may add one back,
+    # and because `depend_on_config` must still rebuild on a parameter edit if it does.
     coupled = YAML.load_file(config_path("cmip_warmup.yml"))
     files = get(coupled, "coupler_toml", String[])
     # Parameter files are given relative to the repository root.

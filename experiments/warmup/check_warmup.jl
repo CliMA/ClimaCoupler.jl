@@ -30,15 +30,41 @@ const MIN_MIB = Dict(
 )
 
 """
-    image_path(pkg)
+    image_for(pkg)
 
-Return the newest package image for `pkg` in the first depot, or `nothing`.
+Return `(image, candidates, reasons)`: the package image the *active* project would load
+for `pkg` or `nothing`, every image on disk for that package, and -- when none is usable
+-- Julia's own reasons for rejecting them.
+
+Resolve through the package's identity rather than scanning the depot by modification
+time. Several environments can share one depot -- the "build once, run many" layout in
+the README does exactly that -- and they write their images into the same directory, so
+the newest `.so` there is frequently another project's. Picking by mtime reported a
+different environment's image sizes, which is the one number this script exists to check.
+
+`find_all_in_cache_path` narrows to this package and `stale_cachefile` judges each entry
+against the active project, which is the same question `Base.isprecompiled` answers for
+the `fresh` column. Its `reasons` distinguish the cases that look alike from outside:
+"different source file path" is another project's image, while a dependency or source
+change is our own image gone stale.
 """
-function image_path(pkg)
-    dir = joinpath(DEPOT_PATH[1], "compiled", "v$(VERSION.major).$(VERSION.minor)", pkg)
-    isdir(dir) || return nothing
-    sos = filter(f -> endswith(f, ".so"), readdir(dir; join = true))
-    isempty(sos) ? nothing : argmax(mtime, sos)
+function image_for(pkg)
+    id = Base.identify_package(pkg)
+    id === nothing && return (nothing, String[], String[])
+    src = Base.locate_package(id)
+    src === nothing && return (nothing, String[], String[])
+    candidates = Base.find_all_in_cache_path(id)
+    why = String[]
+    for ji in candidates
+        reasons = Dict{String, Int}()
+        if Base.stale_cachefile(src, ji; reasons) === true
+            append!(why, keys(reasons))
+            continue
+        end
+        so = replace(ji, r"\.ji$" => ".so")
+        isfile(so) && return (so, candidates, String[])
+    end
+    return (nothing, candidates, unique(why))
 end
 
 """
@@ -86,13 +112,21 @@ println(
 )
 println("-"^80)
 for pkg in PACKAGES
-    so = image_path(pkg)
+    so, candidates, why = image_for(pkg)
     fields = report_fields(joinpath(@__DIR__, pkg, "workload_report.txt"))
     status = get(fields, "status", "(no report)")
     device = get(fields, "device", "(no report)")
     if so === nothing
-        println(rpad(pkg, 24), rpad("MISSING", 12), rpad("-", 8), rpad(device, 12), status)
-        push!(failures, "$pkg: no image (did the link fail? check for `out of range`)")
+        foreign = "different source file path" in why
+        label = isempty(candidates) ? "MISSING" : (foreign ? "OTHER ENV" : "UNUSABLE")
+        println(rpad(pkg, 24), rpad(label, 12), rpad("-", 8), rpad(device, 12), status)
+        push!(
+            failures,
+            isempty(candidates) ?
+            "$pkg: no image (did the link fail? check for `out of range`)" :
+            "$pkg: $(length(candidates)) image(s) on disk, none loadable here " *
+            "($(join(sort(why), "; ")))",
+        )
         continue
     end
     mib = round(filesize(so) / 2^20, digits = 0)

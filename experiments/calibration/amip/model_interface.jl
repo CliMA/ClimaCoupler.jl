@@ -60,8 +60,6 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
     config_dict["coupler_output_dir"] = member_output_dir
     config_dict["detect_restart_files"] = true
 
-    ClimaCoupler.Input.update_t_start_for_restarts!(config_dict)
-
     @info "Simulation dates" start_date stop_date
 
     if interface.emulate_diagnostics

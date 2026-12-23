@@ -62,6 +62,8 @@ println("run on the new ones discards them. Rebuild and verify before relying on
 # figure that invites a hunt for a leak, when the cause is simply concurrency.
 println("  CLIMACOMMS_DEVICE=CUDA JULIA_NUM_PRECOMPILE_TASKS=1 \\")
 println("    julia --project=experiments/warmup \\")
-println("    -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); Pkg.precompile(timing=true)'")
+println(
+    "    -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); Pkg.precompile(timing=true)'",
+)
 println("  julia --project=experiments/warmup experiments/warmup/check_warmup.jl")
 println("  julia --project=experiments/warmup experiments/warmup/use_warmup.jl")

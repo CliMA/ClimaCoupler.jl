@@ -217,7 +217,9 @@ if julia_differs
     println("Precompiled images are keyed to the exact Julia build that wrote them, so")
     println("a run on $run_julia rejects every image this warmup built -- silently, and")
     println("whatever the package versions say. Re-seed *with the Julia CMIP uses*:")
-    println("  julia +$run_julia --project=experiments/CMIP experiments/warmup/sync_warmup_env.jl")
+    println(
+        "  julia +$run_julia --project=experiments/CMIP experiments/warmup/sync_warmup_env.jl",
+    )
     status = 1
 end
 

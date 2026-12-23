@@ -8,5 +8,5 @@
 # Written by experiments/warmup/sync_warmup_env.jl. Do not edit by hand:
 # the hash has to name a manifest that was actually copied.
 
-synced_on = "2026-12-22"
-cmip_manifest_sha256 = "1ff1abf97a3a871166047e07bea1996b0b8069931cbce8a231c5b93749924e3f"
+synced_on = "2026-12-23"
+cmip_manifest_sha256 = "4aa16b9f949b44c608459189cb008ffebdaa23ed966a6d0bf5cee1eb7bef64a3"

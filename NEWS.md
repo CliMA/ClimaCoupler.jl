@@ -17,6 +17,11 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
 
 #### Calibration forward model
   - **Breaking:** the parameter sweep in `experiments/calibration/param_sweep` is removed.
+  - Fixed the dates of calibrations with several `sample_date_ranges`. Iteration `i`
+    simulated range `i + 1`, but was compared against range `i`.
+  - **Breaking:** `CalibrateConfig` has one entry in `sample_date_ranges` per iteration, without
+    the extra one at the end. Observations generated before this change have to be generated
+    again.
 
 v0.4.0
 -------

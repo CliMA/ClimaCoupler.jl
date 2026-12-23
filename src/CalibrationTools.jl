@@ -109,8 +109,8 @@ struct CalibrateConfig{SPINUP <: Dates.Period, PRIORS}
     "The number of iterations to run the calibration for"
     n_iterations::Int64
 
-    "The target `[start, stop)` date window of each iteration (`n_iterations + 1` entries),
-    which also sets the start and end dates of its simulations"
+    "The target `[start, stop)` date window of each iteration, which also sets the start and
+    end dates of its simulations"
     sample_date_ranges::Vector{NTuple{2, Dates.DateTime}}
 
     "The `[start, stop)` date windows whose observations estimate the noise covariance"
@@ -212,8 +212,7 @@ function CalibrateConfig(;
         (Dates.DateTime(first(r)), Dates.DateTime(last(r))) for r in ranges
     ]
     targets = to_datetimes(sample_date_ranges)
-    # The calibration reads one entry per iteration plus one.
-    sample_date_ranges = [targets[mod1(i, length(targets))] for i in 1:(n_iterations + 1)]
+    sample_date_ranges = [targets[mod1(i, length(targets))] for i in 1:n_iterations]
     covariance_date_ranges = to_datetimes(covariance_date_ranges)
 
     for (start_date, stop_date) in vcat(sample_date_ranges, covariance_date_ranges)
@@ -243,6 +242,18 @@ end
 
 observation_vector_path(output_dir) = joinpath(output_dir, "observation_vec.jld2")
 coverage_mask_path(output_dir) = joinpath(output_dir, "coverage_masks.jld2")
+
+"""
+    simulation_dates(config::CalibrateConfig, iteration)
+
+Return the start and stop dates of the simulations of `iteration`.
+
+These are the dates of its target window, with the start moved back by `config.spinup`.
+"""
+function simulation_dates(config::CalibrateConfig, iteration)
+    start_date, stop_date = config.sample_date_ranges[iteration]
+    return (start_date - config.spinup, stop_date)
+end
 
 """
     AbstractDataLoader

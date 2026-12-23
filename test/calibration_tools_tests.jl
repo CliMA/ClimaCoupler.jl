@@ -31,9 +31,9 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
     )
     config = CalibrationTools.CalibrateConfig(; valid_config_args...)
 
-    # The targets are used in order, one per iteration plus one.
+    # The targets are used in order, one per iteration.
     @test config.sample_date_ranges ==
-          [(Dates.DateTime(y, 1), Dates.DateTime(y, 2)) for y in (2010, 2011, 2010, 2011)]
+          [(Dates.DateTime(y, 1), Dates.DateTime(y, 2)) for y in (2010, 2011, 2010)]
 
     function make_calibrate_config(; kwargs...)
         CalibrationTools.CalibrateConfig(; valid_config_args..., kwargs...)
@@ -429,7 +429,7 @@ if !isnothing(Base.find_package("ClimaCalibrate")) &&
             priors = prior,
         )
         son_obs = build_observation_vector([var], Dict{String, Any}(), son_cfg)
-        @test length(son_obs) == 2
+        @test length(son_obs) == 1
         @test effective_entries(first(son_obs), son_cfg.observables) ==
               Float64(length(EKP.get_obs(first(son_obs))))
 
@@ -513,6 +513,32 @@ end
     noon = Dates.DateTime(2019, 12, 31, 12)
     CalibrationTools.update_timespan!(config_dict, noon, noon + Dates.Day(1))
     @test config_dict["start_date"] == "20191231-1200"
+end
+
+@testset "Member simulations" begin
+    config_file =
+        joinpath(pkgdir(ClimaCoupler), "config", "amip_configs", "amip_calibration.yml")
+    october = (Dates.DateTime(2010, 10), Dates.DateTime(2010, 11))
+    november = (Dates.DateTime(2010, 11), Dates.DateTime(2010, 12))
+    config = CalibrationTools.CalibrateConfig(;
+        config_file,
+        observables = [
+            CalibrationTools.Observable(name = "pr", reduce = identity, noise_sd = 0.1),
+        ],
+        n_iterations = 3,
+        sample_date_ranges = [october, november],
+        spinup = Dates.Month(1),
+        output_dir = ".",
+        priors = :test_priors,
+    )
+
+    # Each iteration simulates its own target window, starting one spinup earlier.
+    @test CalibrationTools.simulation_dates(config, 1) ==
+          (Dates.DateTime(2010, 9), Dates.DateTime(2010, 11))
+    @test CalibrationTools.simulation_dates(config, 2) ==
+          (Dates.DateTime(2010, 10), Dates.DateTime(2010, 12))
+    @test CalibrationTools.simulation_dates(config, 3) ==
+          CalibrationTools.simulation_dates(config, 1)
 end
 
 """

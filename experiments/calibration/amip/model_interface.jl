@@ -47,10 +47,8 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
     config_dict = ClimaCoupler.Input.get_coupler_config_dict(config.config_file)
     output_dir_root = config.output_dir
 
-    (; sample_date_ranges, spinup) = config
-    start_date = first(sample_date_ranges[iter + 1]) - spinup
-    end_date = last(sample_date_ranges[iter + 1])
-    CalibrationTools.update_timespan!(config_dict, start_date, end_date)
+    start_date, stop_date = CalibrationTools.simulation_dates(config, iter)
+    CalibrationTools.update_timespan!(config_dict, start_date, stop_date)
 
     # Set member parameter file
     sampled_parameter_file = ClimaCalibrate.parameter_path(output_dir_root, iter, member)
@@ -65,7 +63,7 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
 
     ClimaCoupler.Input.update_t_start_for_restarts!(config_dict)
 
-    @info "Simulation dates" start_date end_date
+    @info "Simulation dates" start_date stop_date
 
     if interface.emulate_diagnostics
         @info "Emulating diagnostics for test calibration"

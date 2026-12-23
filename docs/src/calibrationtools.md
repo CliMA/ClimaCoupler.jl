@@ -140,4 +140,5 @@ CalibrationTools.available_vars
 CalibrationTools.get
 CalibrationTools.update_timespan!
 CalibrationTools.add_parameter_filepath!
+CalibrationTools.simulation_dates
 ```

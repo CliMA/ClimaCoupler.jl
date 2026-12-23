@@ -1,0 +1,65 @@
+aerosol_radiation: true
+approximate_linear_solve_iters: 2
+cloud_model: "quadrature"
+# The coupled config supplies both of these, and `get_coupler_config_dict` merges it
+# over the atmosphere config, so a coupled run never sees production's atmosphere
+# values (`dt: 360secs`, and no `dt_cloud_fraction` at all). `parse_component_dts!`
+# goes further and deletes `dt` outright in favour of `dt_atmos`. These therefore
+# track `cmip_warmup.yml`, not the production atmosphere config; `check_config_drift`
+# records them as coupler overrides and cross-checks them against the coupled config.
+dt: "120secs"
+dt_cloud_fraction: "120secs"
+dt_rad: "1hours"
+dt_save_state_to_disk: "30days"
+dz_bottom: 28.0
+edmfx_detr_model: "Generalized"
+edmfx_entr_model: "Generalized"
+edmfx_filter: true
+edmfx_nh_pressure: true
+edmfx_sgs_diffusive_flux: true
+edmfx_sgs_mass_flux: true
+edmfx_upwinding: "first_order"
+edmfx_vertical_diffusion: true
+h_elem: 16
+implicit_diffusion: true
+# Production reads ERA5 through the `wxquest_initial_conditions` ClimaArtifact, which
+# has no download stanza in `Artifacts.toml` -- it exists only where ClimaArtifacts is
+# mounted. The warmup therefore builds on the cluster, like production. Matching this
+# matters: `DecayingProfile` skips the ERA5 read and regrid entirely, so the images
+# cached none of it and a production run paid for it at launch.
+initial_condition: "WeatherModel"
+insolation: "timevarying"
+netcdf_output_at_levels: true
+prescribed_aerosols: ["CB1", "CB2", "DST01", "DST02", "DST03", "DST04", "DST05", "OC1", "OC2", "SO4", "SSLT01", "SSLT02", "SSLT03", "SSLT04", "SSLT05"]
+prognostic_tke: true
+rad: "allskywithclear"
+rayleigh_sponge: true
+surface_setup: "PrescribedSurface"
+# Matches production. ClimaAtmos picks its default diagnostics from the simulation
+# *duration* (`frequency_averages`): >= 90 days gets monthly averages, < 1 hour gets none
+# at all. Those accumulators are part of the diagnostics handler's type, so a short
+# `t_end` here would cache an atmosphere production never builds. Nothing in these
+# workloads integrates to `t_end` -- they build a simulation and take at most one step --
+# so matching production costs no run time.
+t_end: "120days"
+time_varying_trace_gases: ["CO2", "O3"]
+# No `toml` key: since #2242 a coupled run builds one parameter set and rejects an
+# atmosphere `toml`. Any parameter file belongs in `cmip_warmup.yml` under `coupler_toml`,
+# which `build_sim` applies to the standalone atmosphere runs. Production supplies none
+# since 2026-12-17, so there is nothing to apply at the moment.
+turbconv: "prognostic_edmfx"
+update_cache_every: stage
+viscous_sponge: true
+z_elem: 79
+z_max: 60000.0
+microphysics_model: "1M"
+non_orographic_gravity_wave: true
+orographic_gravity_wave: "raw_topo"
+
+# overrides replicated from ClimaCoupler.get_atmos_config_dict
+albedo_model: "CouplerAlbedo"
+log_progress: false
+output_dir_style: "RemovePreexisting"
+FLOAT_TYPE: "Float32"
+topography: "Earth"
+topo_smoothing: true

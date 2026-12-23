@@ -15,6 +15,9 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
   - Variables missing from the output or without observations are skipped with a warning,
     and runs longer than the observations are compared over the overlap instead of failing.
 
+#### Calibration forward model
+  - **Breaking:** the parameter sweep in `experiments/calibration/param_sweep` is removed.
+
 v0.4.0
 -------
 

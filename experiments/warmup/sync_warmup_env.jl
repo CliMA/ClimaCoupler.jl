@@ -55,7 +55,13 @@ println("recorded pin at ", relpath(PIN, REPO))
 println()
 println("The images are now stale: they were built against the previous versions and a")
 println("run on the new ones discards them. Rebuild and verify before relying on them:")
-println("  CLIMACOMMS_DEVICE=CUDA julia --project=experiments/warmup \\")
-println("    -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); Pkg.precompile()'")
+# JULIA_NUM_PRECOMPILE_TASKS=1 is not optional here, and omitting it fails in a way
+# that looks like a code problem rather than a build one: the workloads each initialise
+# CUDA, several run at once on a many-core machine, and they exhaust the GPU. The
+# reports then read "Out of GPU memory trying to allocate 7.406 MiB" -- an absurd
+# figure that invites a hunt for a leak, when the cause is simply concurrency.
+println("  CLIMACOMMS_DEVICE=CUDA JULIA_NUM_PRECOMPILE_TASKS=1 \\")
+println("    julia --project=experiments/warmup \\")
+println("    -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); Pkg.precompile(timing=true)'")
 println("  julia --project=experiments/warmup experiments/warmup/check_warmup.jl")
 println("  julia --project=experiments/warmup experiments/warmup/use_warmup.jl")

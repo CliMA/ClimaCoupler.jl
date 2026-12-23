@@ -9,4 +9,4 @@
 # the hash has to name a manifest that was actually copied.
 
 synced_on = "2026-12-22"
-cmip_manifest_sha256 = "5d23182b1c1baaa82190dcb51ab137c18040b8295ab6f25e9ae44ba8903fcf7b"
+cmip_manifest_sha256 = "1ff1abf97a3a871166047e07bea1996b0b8069931cbce8a231c5b93749924e3f"

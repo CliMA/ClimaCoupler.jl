@@ -64,8 +64,25 @@ Julia resolved the environment, so two manifests written by different patch rele
 disagree on `OpenBLAS_jll`, `p7zip_jll` and friends while nothing differs at run time:
 both environments load the running Julia's copy. Comparing those entries reports drift
 that cannot affect whether an image is used.
+
+Skipping them hides the one thing about a patch release that *does* matter, so
+`julia_version` is compared separately below.
 """
 is_stdlib(name) = isdir(joinpath(Sys.STDLIB, name))
+
+"""
+    manifest_julia(path)
+
+The Julia that last resolved the manifest at `path`, or `nothing` if it is unrecorded.
+
+This is not a package version, and it is not covered by the comparison below: the
+stdlib entries that would reveal it are filtered out as noise, correctly, because
+nothing differs at run time. Images are another matter. A `.ji`/`.so` is keyed to the
+exact Julia build that wrote it, so a warmup built under one patch release is rejected
+whole by a run on another -- no error, just every image silently unused, which is the
+failure this whole environment exists to prevent.
+"""
+manifest_julia(path) = get(TOML.parsefile(path), "julia_version", nothing)
 
 "Hex SHA-256 of a file, used to tell 'CMIP has moved' from 'someone edited a manifest'."
 manifest_hash(path) = bytes2hex(open(sha256, path))
@@ -77,6 +94,9 @@ for p in (RUN_MANIFEST, WARM_MANIFEST)
     isfile(p) || (println("missing manifest: ", p); exit(1))
 end
 
+run_julia, warm_julia = manifest_julia(RUN_MANIFEST), manifest_julia(WARM_MANIFEST)
+julia_differs = run_julia !== nothing && warm_julia !== nothing && run_julia != warm_julia
+
 run_versions, warm_versions = versions(RUN_MANIFEST), versions(WARM_MANIFEST)
 shared = sort!(collect(intersect(keys(run_versions), keys(warm_versions))))
 
@@ -87,6 +107,9 @@ differing = [
 mismatched = filter(t -> !haskey(ALLOWED, first(t)) && !is_stdlib(first(t)), differing)
 
 println("compared $(length(shared)) packages present in both environments")
+julia_differs ||
+    run_julia === nothing ||
+    println("both manifests were resolved by Julia ", run_julia)
 for (name, runv, warmv) in differing
     haskey(ALLOWED, name) || continue
     println("  allowed: ", name, " CMIP ", runv, ", warmup ", warmv)
@@ -184,6 +207,18 @@ else
         println("--strict: treating the pending re-sync as a failure.")
         status = 1
     end
+end
+
+if julia_differs
+    println()
+    println("The two environments were resolved by different Julia versions:")
+    println("  experiments/CMIP  ", run_julia)
+    println("  warmup            ", warm_julia)
+    println("Precompiled images are keyed to the exact Julia build that wrote them, so")
+    println("a run on $run_julia rejects every image this warmup built -- silently, and")
+    println("whatever the package versions say. Re-seed *with the Julia CMIP uses*:")
+    println("  julia +$run_julia --project=experiments/CMIP experiments/warmup/sync_warmup_env.jl")
+    status = 1
 end
 
 exit(status)

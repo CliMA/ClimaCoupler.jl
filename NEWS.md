@@ -16,7 +16,8 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
     and runs longer than the observations are compared over the overlap instead of failing.
 
 #### Calibration forward model
-  - `CalibrationTools.member_config` builds the configuration of a member.
+  - `CalibrationTools.member_config` builds the configuration of a member, and each member
+    saves it to `coupler_config.yml` in its directory.
   - `checkpoint_dt` is read from the model YAML instead of being fixed at 10 days.
   - **Breaking:** the parameter sweep in `experiments/calibration/param_sweep` is removed.
   - Fixed the dates of calibrations with several `sample_date_ranges`. Iteration `i`

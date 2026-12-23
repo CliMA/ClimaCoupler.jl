@@ -6,6 +6,7 @@ include(joinpath(pkgdir(ClimaCoupler), "experiments", "AMIP", "code_loading.jl")
 
 import Pkg
 import Statistics
+import YAML
 
 """
     CouplerModelInterface <: ClimaCalibrate.AbstractModelInterface
@@ -38,6 +39,9 @@ CouplerModelInterface(config; emulate_diagnostics = false) =
 
 Run a coupled model simulation.
 
+The configuration of the simulation is saved to `coupler_config.yml` in the directory of the
+ensemble member.
+
 This function may be called in parallel depending on the ClimaCalibrate backend
 used.
 """
@@ -53,6 +57,7 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
         parameter_file = ClimaCalibrate.parameter_path(config.output_dir, iter, member),
         output_dir = member_dir,
     )
+    YAML.write_file(joinpath(member_dir, "coupler_config.yml"), config_dict)
 
     @info "Simulation dates" start_date stop_date
 

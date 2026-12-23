@@ -2,7 +2,7 @@
 
 julia_version = "1.10.14"
 manifest_format = "2.0"
-project_hash = "ea70c249bcfc37d87bf46f4c109992974fac2d97"
+project_hash = "58140ca841ae3776569365a49823e27ec0abfa7e"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -436,9 +436,9 @@ version = "3.2.0"
 
 [[deps.ClimaAnalysis]]
 deps = ["Artifacts", "Dates", "Interpolations", "NCDatasets", "NaNStatistics", "OrderedCollections", "Reexport", "Statistics", "Unitful"]
-git-tree-sha1 = "d7ef84ce609fa8af281f74fb40f1cba0aca1ee1e"
+git-tree-sha1 = "80659938d4fa2ad3454a25f784ecb363dd7c479c"
 uuid = "29b5916a-a76c-4e73-9657-3c8fd22e65e6"
-version = "0.5.25"
+version = "0.5.26"
 weakdeps = ["GeoMakie", "Makie"]
 
     [deps.ClimaAnalysis.extensions]

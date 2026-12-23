@@ -19,17 +19,29 @@ SimOutput.append_table_data
 
 ## Simulation and Observation Data
 
-These functions provide dictionaries mapping diagnostic variable names to preprocessed simulation and observational
-data for use in leaderboard comparisons. They are used by [`compute_leaderboard`](@ref) to load
-and prepare variables for comparison against observations.
+[`SimOutput.CoupledModelEvaluation`](@ref) compares the monthly averages of a simulation against observations.
+[`SimOutput.paired_vars`](@ref) returns the time averages of the simulation and the observations of a variable,
+which the plots of the leaderboard use, and [`SimOutput.write_rmses`](@ref) writes the RMSEs behind the
+leaderboard to a CSV file.
+
+The other functions provide dictionaries mapping diagnostic variable names to preprocessed simulation and
+observational data, and the RMSEs of other models. They are used by [`SimOutput.CoupledModelEvaluation`](@ref)
+to load and prepare variables for comparison against observations.
 
 For more information about adding variables to the leaderboard, see the [Leaderboard](@ref) documentation.
 
 ### Functions
 
 ```@docs
+SimOutput.CoupledModelEvaluation
+SimOutput.paired_vars
+SimOutput.rmse_variable
+SimOutput.write_rmses
 SimOutput.get_sim_var_dict
 SimOutput.get_obs_var_dict
+SimOutput.get_sim_var_in_pfull_dict
+SimOutput.get_obs_var_in_pfull_dict
+SimOutput.get_rmse_var_dict
 ```
 
 ## Diagnostics Setup

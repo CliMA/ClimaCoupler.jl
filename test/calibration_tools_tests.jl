@@ -22,8 +22,7 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
             CalibrationTools.Observable(name = "rtmt", reduce = identity, noise_sd = 0.2),
         ],
         n_iterations = 3,
-        sample_date_ranges = [["2010-01", "2010-01"], ["2011-01", "2011-01"]],
-        extend = Dates.Week(1),
+        sample_date_ranges = [["2010-01", "2010-02"], ["2011-01", "2011-02"]],
         spinup = Dates.Week(1),
         output_dir = ".",
         rng_seed = 42,
@@ -34,7 +33,7 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
 
     # The targets are used in order, one per iteration plus one.
     @test config.sample_date_ranges ==
-          [(Dates.DateTime(y, 1), Dates.DateTime(y, 1)) for y in (2010, 2011, 2010, 2011)]
+          [(Dates.DateTime(y, 1), Dates.DateTime(y, 2)) for y in (2010, 2011, 2010, 2011)]
 
     function make_calibrate_config(; kwargs...)
         CalibrationTools.CalibrateConfig(; valid_config_args..., kwargs...)
@@ -48,10 +47,11 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
     @test_throws ErrorException make_calibrate_config(observables = [])
     @test_throws ErrorException make_calibrate_config(priors = nothing)
 
-    @test_throws ErrorException make_calibrate_config(extend = -Dates.Week(1))
-
     @test_throws ErrorException make_calibrate_config(spinup = -Dates.Week(1))
 
+    @test_throws ErrorException make_calibrate_config(
+        sample_date_ranges = [["2010-01", "2010-01"]],
+    )
     @test_throws ErrorException make_calibrate_config(
         sample_date_ranges = [["2010-02", "2010-01"], ["2011-02", "2011-01"]],
     )
@@ -77,6 +77,411 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
             CalibrationTools.Observable(name = "pr", reduce = identity, noise_sd = 0.1),
         ],
     )
+
+    pr = CalibrationTools.Observable(name = "pr", reduce = identity, noise_sd = 0.2)
+    @test pr.field == "pr"
+    @test isnothing(pr.effective_entries)
+    @test_throws ErrorException CalibrationTools.Observable(
+        name = "pr",
+        reduce = identity,
+        noise_sd = 0.2,
+        effective_entries = 0,
+    )
+end
+
+@testset "Per-window primitive reductions" begin
+    # 13 monthly means: November 2009 spinup plus December 2009 to November 2010.
+    spinup_date = Dates.DateTime(2009, 11, 1)
+    start_date = Dates.DateTime(2009, 12, 1)
+    months = [spinup_date + Dates.Month(m) for m in 0:12]
+    raw_data = rand(13, 6, 6)
+    raw_data[1, :, :] .= 1000.0
+    var =
+        Template.TemplateVar() |>
+        Template.add_attribs(short_name = "rsut", start_date = string(spinup_date)) |>
+        Template.add_time_dim(
+            dim = [Float64(Dates.value(Dates.Second(d - spinup_date))) for d in months],
+            units = "s",
+        ) |>
+        Template.add_lon_dim(dim = collect(0.0:60.0:300.0)) |>
+        Template.add_lat_dim(dim = collect(-75.0:30.0:75.0)) |>
+        Template.add_data(data = raw_data) |>
+        Template.initialize
+
+    year_window = (start_date, start_date + Dates.Year(1))
+    windowed = CalibrationTools.slice_window(var, year_window)
+    @test length(ClimaAnalysis.dates(windowed)) == 12
+    @test first(ClimaAnalysis.dates(windowed)) == start_date
+
+    seasons = CalibrationTools.seasonal_average(windowed)
+    annual = CalibrationTools.time_mean(windowed)
+    global_part = (CalibrationTools.global_mean ∘ CalibrationTools.time_mean)(windowed)
+    pattern = (CalibrationTools.remove_global_mean ∘ CalibrationTools.time_mean)(windowed)
+    anomaly = CalibrationTools.seasonal_anomaly(windowed)
+
+    @test ClimaAnalysis.dates(annual) == [start_date]
+    @test ClimaAnalysis.dates(anomaly) == ClimaAnalysis.dates(seasons)
+    @test abs(only(CalibrationTools.global_mean(pattern).data)) < 1e-12
+    @test maximum(abs, sum(anomaly.data; dims = 1)) < 1e-12
+    @test anomaly.data .+ pattern.data .+ global_part.data ≈ seasons.data
+
+    zonal = CalibrationTools.zonal_average(windowed)
+    zonal_pattern = CalibrationTools.remove_global_mean(zonal)
+    @test maximum(abs, CalibrationTools.global_mean(zonal_pattern).data) < 1e-12
+
+    monthly_anom = CalibrationTools.remove_time_mean(
+        CalibrationTools.slice_window(var, (start_date, start_date + Dates.Month(4))),
+    )
+    @test maximum(abs, sum(monthly_anom.data; dims = 1)) < 1e-12
+
+    @test_throws ErrorException CalibrationTools.slice_window(
+        var,
+        (Dates.DateTime(2020, 1, 1), Dates.DateTime(2021, 1, 1)),
+    )
+    @test_throws ErrorException CalibrationTools.seasonal_average(
+        CalibrationTools.slice_window(var, (start_date, start_date + Dates.Month(1))),
+    )
+    @test_throws ErrorException CalibrationTools.seasonal_average(
+        CalibrationTools.slice_window(var, (start_date, start_date + Dates.Month(10))),
+    )
+    @test_throws ErrorException CalibrationTools.seasonal_average(
+        CalibrationTools.slice_window(
+            var,
+            (Dates.DateTime(2010, 1, 1), Dates.DateTime(2010, 12, 1)),
+        ),
+    )
+
+    rsut_observables = [
+        CalibrationTools.Observable(;
+            name = "rsut_global_mean",
+            field = "rsut",
+            reduce = CalibrationTools.global_mean ∘ CalibrationTools.time_mean,
+            noise_sd = 12.6,
+            effective_entries = 29,
+        ),
+        CalibrationTools.Observable(;
+            name = "rsut_annual_pattern",
+            field = "rsut",
+            reduce = CalibrationTools.remove_global_mean ∘ CalibrationTools.time_mean,
+            model_error_fraction = 0.42,
+            effective_entries = 29,
+        ),
+        CalibrationTools.Observable(;
+            name = "rsut_seasonal_cycle",
+            field = "rsut",
+            reduce = CalibrationTools.seasonal_anomaly,
+            model_error_fraction = 0.10,
+            effective_entries = 29,
+        ),
+    ]
+    @test isnothing(CalibrationTools.coverage_mask(var, [year_window]))
+    var_with_nan = ClimaAnalysis.remake(var; data = copy(var.data))
+    var_with_nan.data[2, 1, 1] = NaN
+    cmask = CalibrationTools.coverage_mask(var_with_nan, [year_window])
+    @test !isnothing(cmask)
+    masked_var = cmask(var)
+    @test all(isnan, masked_var.data[:, 1, 1])
+    @test !any(isnan, masked_var.data[:, 2, 2])
+
+    var_4d_data = rand(13, 6, 6, 2)
+    var_4d =
+        Template.TemplateVar() |>
+        Template.add_attribs(short_name = "ta", start_date = string(spinup_date)) |>
+        Template.add_time_dim(
+            dim = [Float64(Dates.value(Dates.Second(d - spinup_date))) for d in months],
+            units = "s",
+        ) |>
+        Template.add_lon_dim(dim = collect(0.0:60.0:300.0)) |>
+        Template.add_lat_dim(dim = collect(-75.0:30.0:75.0)) |>
+        Template.add_pfull_dim(dim = [50000.0, 85000.0]) |>
+        Template.add_data(data = var_4d_data) |>
+        Template.initialize
+    @test isnothing(CalibrationTools.coverage_mask(var_4d, [year_window]))
+    var_4d_nan = ClimaAnalysis.remake(var_4d; data = copy(var_4d.data))
+    var_4d_nan.data[2, 1, 1, 1] = NaN
+    @test_throws r"only supports 3D" CalibrationTools.coverage_mask(
+        var_4d_nan,
+        [year_window],
+    )
+    reduced =
+        [CalibrationTools.reduce_window(var, o, year_window) for o in rsut_observables]
+    @test [ClimaAnalysis.short_name(v) for v in reduced] == ["rsut_global_mean", "rsut_annual_pattern", "rsut_seasonal_cycle"]
+    @test reduced[1].data ≈ global_part.data
+    masked_out = CalibrationTools.reduce_window(
+        var,
+        rsut_observables[1],
+        year_window;
+        mask = v -> ClimaAnalysis.OutputVar(
+            v.attributes,
+            v.dims,
+            v.dim_attributes,
+            2 .* v.data,
+        ),
+    )
+    @test masked_out.data ≈ 2 .* global_part.data
+end
+
+if !isnothing(Base.find_package("ClimaCalibrate")) &&
+   !isnothing(Base.find_package("EnsembleKalmanProcesses"))
+    include(
+        joinpath(
+            pkgdir(ClimaCoupler),
+            "experiments",
+            "calibration",
+            "amip",
+            "step_size_rule.jl",
+        ),
+    )
+    include(
+        joinpath(
+            pkgdir(ClimaCoupler),
+            "experiments",
+            "calibration",
+            "amip",
+            "observations.jl",
+        ),
+    )
+    import EnsembleKalmanProcesses.ParameterDistributions as PD
+
+    @testset "EffectiveEntriesController and model_error_covariance" begin
+        start_date = Dates.DateTime(2009, 12, 1)
+        months = [start_date + Dates.Month(m) for m in 0:35]
+        # 3 years of synthetic data whose spatial pattern crosses zero (latitudinal dipole).
+        lats = collect(-75.0:30.0:75.0)
+        lons = collect(0.0:60.0:300.0)
+        data = [
+            Float64(
+                l / 75.0 + 0.1 * sin(t) * (1 + 0.2 * l / 75.0) + 0.05 * cos(lon + 0.3 * t),
+            ) for t in 1:length(months), lon in lons, l in lats
+        ]
+        var =
+            Template.TemplateVar() |>
+            Template.add_attribs(
+                short_name = "rsut",
+                units = "W m^-2",
+                start_date = string(start_date),
+            ) |>
+            Template.add_time_dim(
+                dim = [Float64(Dates.value(Dates.Second(d - start_date))) for d in months],
+                units = "s",
+            ) |>
+            Template.add_lon_dim(dim = lons, units = "degrees_east") |>
+            Template.add_lat_dim(dim = lats, units = "degrees_north") |>
+            Template.add_data(data = data) |>
+            Template.initialize
+
+        cov_ranges =
+            [(start_date + Dates.Year(y), start_date + Dates.Year(y + 1)) for y in 0:2]
+        target_ranges = [first(cov_ranges)]
+
+        pattern_reduce = CalibrationTools.remove_global_mean ∘ CalibrationTools.time_mean
+        global_reduce = CalibrationTools.global_mean ∘ CalibrationTools.time_mean
+        pattern_obs = CalibrationTools.Observable(;
+            name = "rsut_annual_pattern",
+            field = "rsut",
+            reduce = pattern_reduce,
+            model_error_fraction = 0.5,
+            effective_entries = 18.0,
+        )
+        global_obs = CalibrationTools.Observable(;
+            name = "rsut_global_mean",
+            field = "rsut",
+            reduce = global_reduce,
+            noise_sd = 2.0,
+            effective_entries = 18.0,
+        )
+        reduce_pattern_window(v, r) = CalibrationTools.reduce_window(v, pattern_obs, r)
+        reduce_global_window(v, r) = CalibrationTools.reduce_window(v, global_obs, r)
+
+        pattern_windows = [reduce_pattern_window(var, r) for r in cov_ranges]
+        samples = SampleBuilder.build_samples(
+            reshape(pattern_windows, 1, :);
+            ignore_dims = ("time",),
+        )
+        cov_unfloored = ObservationRecipe.covariance(
+            model_error_covariance(;
+                rank = 1,
+                beta = 0.5,
+                sigma = 1e-3,
+                floor_mean = false,
+            ),
+            samples,
+        )
+        cov_floored = ObservationRecipe.covariance(
+            model_error_covariance(; rank = 1, beta = 0.5, sigma = 1e-3, floor_mean = true),
+            samples,
+        )
+        @test minimum(cov_floored.diag_cov.diag) > minimum(cov_unfloored.diag_cov.diag)
+
+        obs_unscaled = only(
+            make_observation_vector(
+                var,
+                target_ranges;
+                covariance_date_ranges = cov_ranges,
+                reduce_window = reduce_pattern_window,
+                beta = 0.5,
+                rank = 1,
+            ),
+        )
+        obs_scaled = only(
+            make_observation_vector(
+                var,
+                target_ranges;
+                covariance_date_ranges = cov_ranges,
+                reduce_window = reduce_pattern_window,
+                beta = 0.5,
+                rank = 1,
+                effective_entries = 18.0,
+            ),
+        )
+        n_entries = length(only(EKP.get_samples(obs_unscaled)))
+        factor = n_entries / 18.0
+        @test only(EKP.get_covs(obs_scaled)).diag_cov.diag ≈
+              factor .* only(EKP.get_covs(obs_unscaled)).diag_cov.diag
+
+        observables = [pattern_obs]
+        @test effective_entries(obs_scaled, observables) == 18.0
+        unscaled_map = [
+            CalibrationTools.Observable(;
+                name = "rsut_annual_pattern",
+                field = "rsut",
+                reduce = pattern_reduce,
+                model_error_fraction = 0.5,
+            ),
+        ]
+        @test effective_entries(obs_unscaled, unscaled_map) == Float64(n_entries)
+        obs_scalar = only(
+            make_observation_vector(
+                var,
+                target_ranges;
+                reduce_window = reduce_global_window,
+                noise_sd = 2.0,
+            ),
+        )
+        obs_scalar_scaled = only(
+            make_observation_vector(
+                var,
+                target_ranges;
+                reduce_window = reduce_global_window,
+                noise_sd = 2.0,
+                effective_entries = 18.0,
+            ),
+        )
+        unscaled_scalar = [
+            CalibrationTools.Observable(;
+                name = "rsut_global_mean",
+                field = "rsut",
+                reduce = global_reduce,
+                noise_sd = 2.0,
+            ),
+        ]
+        scaled_scalar = [global_obs]
+        @test effective_entries(obs_scalar, unscaled_scalar) == 1.0
+        @test effective_entries(
+            EKP.combine_observations([obs_scaled, obs_scalar]),
+            [observables[1], unscaled_scalar[1]],
+        ) == 19.0
+        @test_throws ErrorException effective_entries(
+            EKP.combine_observations([obs_unscaled, obs_scalar_scaled]),
+            [unscaled_map[1], scaled_scalar[1]],
+        )
+
+        prior = PD.constrained_gaussian("p", 1.0, 0.5, 0.0, 2.0)
+        ekp = EKP.EnsembleKalmanProcess(
+            obs_scaled,
+            EKP.TransformUnscented(prior; impose_prior = true);
+            scheduler = EffectiveEntriesController(18.0),
+        )
+        y = EKP.get_obs(ekp)
+        offsets = reshape(collect(range(0.2, 0.8; length = EKP.get_N_ens(ekp))), 1, :)
+        g = reshape(y, :, 1) .+ offsets
+        EKP.update_ensemble!(ekp, g)
+        @test length(EKP.get_Δt(ekp)) == 1
+        @test isfinite(only(EKP.get_Δt(ekp))) && only(EKP.get_Δt(ekp)) > 0
+
+        # SON zonal mean plus global-mean scalar, and calendar-year (Jan-Dec) mean + pattern.
+        config_file = joinpath(pkgdir(ClimaCoupler), "experiments", "test", "amip_test.jl")
+        son_ranges =
+            [(Dates.DateTime(y, 9, 1), Dates.DateTime(y, 12, 1)) for y in 2010:2012]
+        son_cfg = CalibrationTools.CalibrateConfig(;
+            config_file,
+            observables = [
+                CalibrationTools.Observable(;
+                    name = "rsut_zonal",
+                    field = "rsut",
+                    reduce = CalibrationTools.seasonal_average ∘
+                             CalibrationTools.zonal_average,
+                    model_error_fraction = 0.3,
+                ),
+                CalibrationTools.Observable(;
+                    name = "rsut_global",
+                    field = "rsut",
+                    reduce = CalibrationTools.seasonal_average ∘
+                             CalibrationTools.global_mean,
+                    noise_sd = 0.2,
+                ),
+            ],
+            n_iterations = 1,
+            sample_date_ranges = [first(son_ranges)],
+            covariance_date_ranges = son_ranges,
+            spinup = Dates.Month(1),
+            output_dir = ".",
+            priors = prior,
+        )
+        son_obs = build_observation_vector([var], Dict{String, Any}(), son_cfg)
+        @test length(son_obs) == 2
+        @test effective_entries(first(son_obs), son_cfg.observables) ==
+              Float64(length(EKP.get_obs(first(son_obs))))
+
+        cal_months = [Dates.DateTime(2010, 1, 1) + Dates.Month(m) for m in 0:35]
+        cal_var =
+            Template.TemplateVar() |>
+            Template.add_attribs(
+                short_name = "rsut",
+                units = "W m^-2",
+                start_date = "2010-01-01T00:00:00",
+            ) |>
+            Template.add_time_dim(
+                dim = [
+                    Float64(Dates.value(Dates.Second(d - Dates.DateTime(2010, 1, 1)))) for
+                    d in cal_months
+                ],
+                units = "s",
+            ) |>
+            Template.add_lon_dim(dim = lons, units = "degrees_east") |>
+            Template.add_lat_dim(dim = lats, units = "degrees_north") |>
+            Template.add_data(data = data) |>
+            Template.initialize
+        cal_ranges =
+            [(Dates.DateTime(y, 1, 1), Dates.DateTime(y + 1, 1, 1)) for y in 2010:2012]
+        cal_cfg = CalibrationTools.CalibrateConfig(;
+            config_file,
+            observables = [
+                CalibrationTools.Observable(;
+                    name = "rsut_global_mean",
+                    field = "rsut",
+                    reduce = global_reduce,
+                    noise_sd = 12.6,
+                    effective_entries = 10,
+                ),
+                CalibrationTools.Observable(;
+                    name = "rsut_annual_pattern",
+                    field = "rsut",
+                    reduce = pattern_reduce,
+                    model_error_fraction = 0.42,
+                    effective_entries = 10,
+                ),
+            ],
+            n_iterations = 1,
+            sample_date_ranges = [first(cal_ranges)],
+            covariance_date_ranges = cal_ranges,
+            spinup = Dates.Month(1),
+            output_dir = ".",
+            priors = prior,
+        )
+        cal_obs = build_observation_vector([cal_var], Dict{String, Any}(), cal_cfg)
+        @test effective_entries(first(cal_obs), cal_cfg.observables) == 20.0
+    end
 end
 
 @testset "Calibration utilities" begin
@@ -273,6 +678,72 @@ end
         end
         @test_throws ErrorException get(data_loader, "idk")
     end
+end
+
+const _LAZY_A_CONSTRUCTED = Ref(0)
+const _LAZY_B_CONSTRUCTED = Ref(0)
+
+struct _LazyTestLoaderA <: CalibrationTools.AbstractDataLoader
+    available_vars::Set{String}
+end
+CalibrationTools.available_vars(::Type{_LazyTestLoaderA}) = Set(["a1", "a2", "shared"])
+function _LazyTestLoaderA()
+    _LAZY_A_CONSTRUCTED[] += 1
+    return _LazyTestLoaderA(CalibrationTools.available_vars(_LazyTestLoaderA))
+end
+Base.get(::_LazyTestLoaderA, name::String) = "A:$name"
+
+struct _LazyTestLoaderB <: CalibrationTools.AbstractDataLoader
+    available_vars::Set{String}
+end
+CalibrationTools.available_vars(::Type{_LazyTestLoaderB}) = Set(["b1", "shared"])
+function _LazyTestLoaderB()
+    _LAZY_B_CONSTRUCTED[] += 1
+    return _LazyTestLoaderB(CalibrationTools.available_vars(_LazyTestLoaderB))
+end
+Base.get(::_LazyTestLoaderB, name::String) = "B:$name"
+
+@testset "Lazy CompositeDataLoader" begin
+    _LAZY_A_CONSTRUCTED[] = 0
+    _LAZY_B_CONSTRUCTED[] = 0
+
+    @test_throws r"shared variable names" CalibrationTools.CompositeDataLoader(
+        _LazyTestLoaderA,
+        _LazyTestLoaderB,
+    )
+    @test_throws r"is not available in" CalibrationTools.CompositeDataLoader(
+        _LazyTestLoaderA;
+        varname_to_loader = Dict("missing" => _LazyTestLoaderA),
+    )
+
+    cdl = CalibrationTools.CompositeDataLoader(
+        _LazyTestLoaderA,
+        _LazyTestLoaderB;
+        varname_to_loader = Dict("shared" => _LazyTestLoaderB),
+    )
+    @test CalibrationTools.available_vars(cdl) == Set(["a1", "a2", "b1", "shared"])
+    @test occursin("CompositeDataLoader", sprint(show, cdl))
+    @test _LAZY_A_CONSTRUCTED[] == 0
+    @test _LAZY_B_CONSTRUCTED[] == 0
+
+    loader_a1 = CalibrationTools.find_source_loader(cdl, "a1")
+    @test loader_a1 isa _LazyTestLoaderA
+    @test _LAZY_A_CONSTRUCTED[] == 1
+    @test _LAZY_B_CONSTRUCTED[] == 0
+    @test get(cdl, "a2") == "A:a2"
+    @test _LAZY_A_CONSTRUCTED[] == 1
+
+    @test get(cdl, "shared") == "B:shared"
+    @test _LAZY_B_CONSTRUCTED[] == 1
+    @test CalibrationTools.find_source_loader(cdl, "b1") ===
+          CalibrationTools.find_source_loader(cdl, "shared")
+    @test _LAZY_B_CONSTRUCTED[] == 1
+
+    default_dl = CalibrationTools.default_data_loader()
+    @test "rsut" in CalibrationTools.available_vars(default_dl)
+    @test "pr" in CalibrationTools.available_vars(default_dl)
+    @test "lwp" in CalibrationTools.available_vars(default_dl)
+    @test all(entry -> entry isa Type, values(default_dl.varname_to_loaders))
 end
 
 @testset "Composite data loader" begin

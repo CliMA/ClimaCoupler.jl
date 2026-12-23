@@ -4,6 +4,17 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Leaderboard: `CoupledModelEvaluation`
+The bias plots, the leaderboard, and `leaderboard_rmse.csv` are built on
+`SimOutput.CoupledModelEvaluation`, which loads and pairs the simulation and observational
+data of each variable once. `Plotting.make_all_plots` saves the standard figures, the
+`make_*` functions save one figure each, and the `plot_*!` functions draw one part of a
+figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
+  - **Breaking:** `Plotting.compute_leaderboard` and `Plotting.compute_pfull_leaderboard`
+    are removed.
+  - Variables missing from the output or without observations are skipped with a warning,
+    and runs longer than the observations are compared over the overlap instead of failing.
+
 v0.4.0
 -------
 

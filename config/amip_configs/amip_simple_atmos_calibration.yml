@@ -17,7 +17,7 @@ initial_condition: "WeatherModel"
 t_end: "153days"
 dt: "300secs"
 dt_cpl: "300secs"
-checkpoint_dt: "900days"
+checkpoint_dt: "10days"
 
 ### Coupler ###
 mode_name: "amip"

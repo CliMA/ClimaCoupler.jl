@@ -59,7 +59,6 @@ function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, me
         ClimaCalibrate.path_to_ensemble_member(output_dir_root, iter, member)
     config_dict["coupler_output_dir"] = member_output_dir
     config_dict["detect_restart_files"] = true
-    config_dict["checkpoint_dt"] = "10days"
 
     ClimaCoupler.Input.update_t_start_for_restarts!(config_dict)
 

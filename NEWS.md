@@ -16,6 +16,7 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
     and runs longer than the observations are compared over the overlap instead of failing.
 
 #### Calibration forward model
+  - `checkpoint_dt` is read from the model YAML instead of being fixed at 10 days.
   - **Breaking:** the parameter sweep in `experiments/calibration/param_sweep` is removed.
   - Fixed the dates of calibrations with several `sample_date_ranges`. Iteration `i`
     simulated range `i + 1`, but was compared against range `i`.

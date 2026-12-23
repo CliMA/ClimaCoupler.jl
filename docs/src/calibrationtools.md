@@ -141,4 +141,6 @@ CalibrationTools.get
 CalibrationTools.update_timespan!
 CalibrationTools.add_parameter_filepath!
 CalibrationTools.simulation_dates
+CalibrationTools.member_config
+CalibrationTools.member_diagnostics_dir
 ```

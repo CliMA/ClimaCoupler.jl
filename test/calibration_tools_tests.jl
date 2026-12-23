@@ -539,6 +539,25 @@ end
           (Dates.DateTime(2010, 10), Dates.DateTime(2010, 12))
     @test CalibrationTools.simulation_dates(config, 3) ==
           CalibrationTools.simulation_dates(config, 1)
+
+    start_date, stop_date = CalibrationTools.simulation_dates(config, 1)
+    config_dict = CalibrationTools.member_config(
+        config_file;
+        start_date,
+        stop_date,
+        parameter_file = "parameters.toml",
+        output_dir = "member_001",
+    )
+    @test config_dict["start_date"] == "20100901"
+    @test config_dict["t_end"] == "$(61 * 86400)secs"
+    # Later files take precedence, so the member's parameters have to be last.
+    @test last(config_dict["coupler_toml"]) == "parameters.toml"
+    @test config_dict["coupler_output_dir"] == "member_001"
+    @test config_dict["detect_restart_files"]
+    @test config_dict["checkpoint_dt"] == "10days"
+
+    @test CalibrationTools.member_diagnostics_dir(config_file, "member_001") ==
+          joinpath("member_001", config_dict["job_id"], "output_active")
 end
 
 """

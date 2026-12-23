@@ -94,9 +94,6 @@ function process_member_data!(
     return vars
 end
 
-get_job_id(config::ClimaCoupler.CalibrationTools.CalibrateConfig) =
-    replace(basename(config.config_file), ".yml" => "")
-
 """
     ClimaCalibrate.observation_map(interface::CouplerModelInterface, iteration)
 
@@ -109,11 +106,11 @@ function ClimaCalibrate.observation_map(interface::CouplerModelInterface, iterat
     ekp = JLD2.load_object(ClimaCalibrate.ekp_path(output_dir, iteration))
 
     g_ens_builder = EnsembleBuilder.GEnsembleBuilder(ekp)
-    job_id = get_job_id(config)
 
     for m in 1:EKP.get_N_ens(ekp)
         member_path = ClimaCalibrate.path_to_ensemble_member(output_dir, iteration, m)
-        simdir_path = joinpath(member_path, job_id, "output_active")
+        simdir_path =
+            CalibrationTools.member_diagnostics_dir(config.config_file, member_path)
         @info "Processing member $m: $simdir_path"
         try
             process_member_data!(g_ens_builder, simdir_path, m, config, date_range)

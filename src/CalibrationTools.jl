@@ -1195,6 +1195,37 @@ function add_parameter_filepath!(config_dict, parameter_filepath)
 end
 
 """
+    member_config(config_file; start_date, stop_date, parameter_file, output_dir)
+
+Return the configuration dictionary of one ensemble member.
+
+The member runs from `start_date` to `stop_date` with the parameters in `parameter_file`. It
+writes to `output_dir` and resumes from the checkpoints it finds there. Its diagnostics are
+in [`member_diagnostics_dir`](@ref). Every other setting comes from the coupler configuration
+in `config_file`.
+"""
+function member_config(config_file; start_date, stop_date, parameter_file, output_dir)
+    config_dict = ClimaCoupler.Input.get_coupler_config_dict(config_file)
+    update_timespan!(config_dict, start_date, stop_date)
+    add_parameter_filepath!(config_dict, parameter_file)
+    config_dict["job_id"] = member_job_id(config_file)
+    config_dict["coupler_output_dir"] = output_dir
+    config_dict["detect_restart_files"] = true
+    return config_dict
+end
+
+"""
+    member_diagnostics_dir(config_file, output_dir)
+
+Return the directory with the diagnostics of the member that [`member_config`](@ref)
+configures with the same `config_file` and `output_dir`.
+"""
+member_diagnostics_dir(config_file, output_dir) =
+    joinpath(output_dir, member_job_id(config_file), "output_active")
+
+member_job_id(config_file) = first(splitext(basename(config_file)))
+
+"""
     setup_and_emulate_diagnostics(config_dict::AbstractDict; dt = "86400secs")
 
 Set up and emulate producing the diagnostics of the coupled model simulation

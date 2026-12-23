@@ -181,9 +181,8 @@ function ClimaCalibrate.analyze_iteration(
     guard(() -> report_residual(plot_output_path, ekp, iteration), "Residual diagnostics")
 
     (; config) = interface
-    job_id = get_job_id(config)
     member_path = ClimaCalibrate.path_to_ensemble_member(output_dir, iteration, 1)
-    simdir_path = joinpath(member_path, job_id, "output_active")
+    simdir_path = CalibrationTools.member_diagnostics_dir(config.config_file, member_path)
     guard("Bias plotting") do
         simdir = ClimaAnalysis.SimDir(simdir_path)
         plot_bias_weekly(ekp, simdir, iteration, config; output_dir = plot_output_path)

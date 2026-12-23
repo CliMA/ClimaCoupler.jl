@@ -44,21 +44,15 @@ used.
 function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, member)
     Pkg.status()
     (; config) = interface
-    config_dict = ClimaCoupler.Input.get_coupler_config_dict(config.config_file)
-    output_dir_root = config.output_dir
-
     start_date, stop_date = CalibrationTools.simulation_dates(config, iter)
-    CalibrationTools.update_timespan!(config_dict, start_date, stop_date)
-
-    # Set member parameter file
-    sampled_parameter_file = ClimaCalibrate.parameter_path(output_dir_root, iter, member)
-    CalibrationTools.add_parameter_filepath!(config_dict, sampled_parameter_file)
-
-    # Set member output directory
-    member_output_dir =
-        ClimaCalibrate.path_to_ensemble_member(output_dir_root, iter, member)
-    config_dict["coupler_output_dir"] = member_output_dir
-    config_dict["detect_restart_files"] = true
+    member_dir = ClimaCalibrate.path_to_ensemble_member(config.output_dir, iter, member)
+    config_dict = CalibrationTools.member_config(
+        config.config_file;
+        start_date,
+        stop_date,
+        parameter_file = ClimaCalibrate.parameter_path(config.output_dir, iter, member),
+        output_dir = member_dir,
+    )
 
     @info "Simulation dates" start_date stop_date
 

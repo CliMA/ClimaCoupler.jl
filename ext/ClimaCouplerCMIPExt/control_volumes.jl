@@ -62,21 +62,37 @@ function _increasing_root(f, target, lo, hi)
 end
 
 """
-    control_volume_weights(cv::ControlVolumes, space, elem, polygon) -> Matrix{Float64}
+    control_volume_weights(
+        cv::ControlVolumes,
+        space,
+        elem,
+        polygon,
+        inverse_element_map,
+        element_jacobian_at,
+    ) -> Matrix{Float64}
 
 Control-volume weights of one exchange-grid polygon inside SE element `elem`: an
 `Nq × Nq` block with `B̃[i, j] = ∫_{polygon ∩ box(i, j)} J dξ dη ≥ 0`, where the
 polygon's vertices are mapped to reference coordinates and joined by straight edges
 there. The outermost box edges lie at `±2` to keep vertices that invert to just
 outside `[-1, 1]`.
+
+`inverse_element_map` and `element_jacobian_at` are functions of
+ConservativeRegridding's ClimaCore extension, passed as arguments for a function
+barrier.
 """
-function control_volume_weights(cv::ControlVolumes, space, elem, polygon)
-    CRExt = get_ConservativeRegriddingCCExt()
-    GI, GO = CRExt.GI, CRExt.GO
+function control_volume_weights(
+    cv::ControlVolumes,
+    space,
+    elem,
+    polygon,
+    inverse_element_map,
+    element_jacobian_at,
+)
     Nq = size(cv.ξ, 2)
     bary, wq = CR.TriangleQuadrature.reference_rule(2 * (Nq - 1))
     vertices = [
-        CRExt.inverse_element_map(space, elem, (GI.x(v), GI.y(v), GI.z(v))) for
+        inverse_element_map(space, elem, (GI.x(v), GI.y(v), GI.z(v))) for
         v in GI.getpoint(GI.getexterior(polygon))
     ]
     reference_polygon = GI.Polygon([GI.LinearRing(vertices)])
@@ -94,7 +110,7 @@ function control_volume_weights(cv::ControlVolumes, space, elem, polygon)
             for (λ, w) in zip(bary, wq)
                 ξ = λ[1] * t[1][1] + λ[2] * t[2][1] + λ[3] * t[3][1]
                 η = λ[1] * t[1][2] + λ[2] * t[2][2] + λ[3] * t[3][2]
-                B[i, j] += 2A * w * CRExt.element_jacobian_at(space, elem, ξ, η)
+                B[i, j] += 2A * w * element_jacobian_at(space, elem, ξ, η)
             end
         end
     end

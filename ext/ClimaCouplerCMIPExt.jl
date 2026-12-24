@@ -35,6 +35,7 @@ using KernelAbstractions: @kernel, @index, @inbounds
 import Adapt # for ConservativeRegridding
 import ClimaCore as CC # for ConservativeRegriddingClimaCoreExt
 import ConservativeRegridding as CR
+import ConservativeRegridding: GeoInterface as GI, GeometryOps as GO
 import SparseArrays # for converting Regridder element types
 
 get_ConservativeRegriddingCCExt() =

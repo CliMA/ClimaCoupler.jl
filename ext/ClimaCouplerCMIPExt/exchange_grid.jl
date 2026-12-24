@@ -124,7 +124,6 @@ device with [`on_device`](@ref).
 function build_exchange_grid(boundary_space, grid_oc)
     CRExt = get_ConservativeRegriddingCCExt()
     @assert !isnothing(CRExt) "ConservativeRegriddingClimaCoreExt must be loaded"
-    GO = CRExt.GO
 
     boundary_space_cpu = CC.Adapt.adapt(Array, boundary_space)
     grid_oc_underlying_cpu = OC.on_architecture(OC.CPU(), underlying_grid(grid_oc))
@@ -184,7 +183,14 @@ function build_exchange_grid(boundary_space, grid_oc)
             polys[k];
             triangle_quad_degree,
         )
-        B̃ = control_volume_weights(volumes, boundary_space_cpu, elem, polys[k])
+        B̃ = control_volume_weights(
+            volumes,
+            boundary_space_cpu,
+            elem,
+            polys[k],
+            CRExt.inverse_element_map,
+            CRExt.element_jacobian_at,
+        )
         node_offset = (elem - 1) * Nq^2
         for j in 1:Nq, i in 1:Nq
             n = node_offset + (j - 1) * Nq + i

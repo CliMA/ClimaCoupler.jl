@@ -30,15 +30,15 @@ It contains the following objects:
     `surface_temperature` [°C] and of the skin emission `surface_emission` [W m⁻²], and the
     number of contributions `n_steps`. See `accumulate_skin_state!`.
 """
-struct ClimaSeaIceSimulation{SIM, A, REMAP, NT, IP, MDT, SA} <:
-       Interfacer.AbstractSeaIceSimulation
-    ice::SIM
-    area_fraction::A
-    remapping::REMAP
-    ocean_ice_interface::NT
-    ice_properties::IP
-    model_Δt::MDT
-    skin_accumulator::SA
+mutable struct ClimaSeaIceSimulation{SIM, A, REMAP, NT, IP, MDT, SA} <:
+               Interfacer.AbstractSeaIceSimulation
+    const ice::SIM
+    const area_fraction::A
+    const remapping::REMAP
+    const ocean_ice_interface::NT
+    const ice_properties::IP
+    const model_Δt::MDT
+    const skin_accumulator::SA
 end
 
 """

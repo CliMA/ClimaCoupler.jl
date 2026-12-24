@@ -20,14 +20,14 @@ It contains the following objects:
 - `remapping::REMAP`: Objects needed to remap from the exchange (spectral) grid to Oceananigans spaces.
 - `ice_concentration::SIC`: An Oceananigans Field representing the sea ice concentration on the ocean/sea ice grid.
 """
-struct OceananigansSimulation{SIM, A, OPROP, REMAP, SIC, MDT} <:
-       Interfacer.AbstractOceanSimulation
-    ocean::SIM
-    area_fraction::A
-    ocean_properties::OPROP
-    remapping::REMAP
-    ice_concentration::SIC
-    model_Δt::MDT
+mutable struct OceananigansSimulation{SIM, A, OPROP, REMAP, SIC, MDT} <:
+               Interfacer.AbstractOceanSimulation
+    const ocean::SIM
+    const area_fraction::A
+    const ocean_properties::OPROP
+    const remapping::REMAP
+    const ice_concentration::SIC
+    const model_Δt::MDT
 end
 
 """

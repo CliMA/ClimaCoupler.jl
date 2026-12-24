@@ -109,8 +109,8 @@ struct CalibrateConfig{SPINUP <: Dates.Period, PRIORS}
     "The number of iterations to run the calibration for"
     n_iterations::Int64
 
-    "The target `[start, stop)` date window of each iteration (`n_iterations + 1` entries),
-    which also sets the start and end dates of its simulations"
+    "The target `[start, stop)` date window of each iteration, which also sets the start and
+    end dates of its simulations"
     sample_date_ranges::Vector{NTuple{2, Dates.DateTime}}
 
     "The `[start, stop)` date windows whose observations estimate the noise covariance"
@@ -212,8 +212,7 @@ function CalibrateConfig(;
         (Dates.DateTime(first(r)), Dates.DateTime(last(r))) for r in ranges
     ]
     targets = to_datetimes(sample_date_ranges)
-    # The calibration reads one entry per iteration plus one.
-    sample_date_ranges = [targets[mod1(i, length(targets))] for i in 1:(n_iterations + 1)]
+    sample_date_ranges = [targets[mod1(i, length(targets))] for i in 1:n_iterations]
     covariance_date_ranges = to_datetimes(covariance_date_ranges)
 
     for (start_date, stop_date) in vcat(sample_date_ranges, covariance_date_ranges)
@@ -243,6 +242,18 @@ end
 
 observation_vector_path(output_dir) = joinpath(output_dir, "observation_vec.jld2")
 coverage_mask_path(output_dir) = joinpath(output_dir, "coverage_masks.jld2")
+
+"""
+    simulation_dates(config::CalibrateConfig, iteration)
+
+Return the start and stop dates of the simulations of `iteration`.
+
+These are the dates of its target window, with the start moved back by `config.spinup`.
+"""
+function simulation_dates(config::CalibrateConfig, iteration)
+    start_date, stop_date = config.sample_date_ranges[iteration]
+    return (start_date - config.spinup, stop_date)
+end
 
 """
     AbstractDataLoader
@@ -1152,36 +1163,37 @@ function regrid_to_model_levels(obs_var::ClimaAnalysis.OutputVar, model_altitude
 end
 
 """
-    update_timespan!(
-        config_dict,
-        start_date::Dates.DateTime,
-        end_date::Dates.DateTime
-    )
+    member_config(config_file; start_date, stop_date, parameter_file, output_dir)
 
-Update "start\\_date" and "t\\_end" in `config_dict` to match `start_date` and
-`end_date`.
+Return the configuration dictionary of one ensemble member.
 
-The `start\\_date` and `end\\_date` are converted to strings and the keys
-"start_date" and "t_end" in `config_dict` are updated accordingly.
+The member runs from `start_date` to `stop_date` with the parameters in `parameter_file`. It
+writes to `output_dir` and resumes from the checkpoints it finds there. Its diagnostics are
+in [`member_diagnostics_dir`](@ref). Every other setting comes from the coupler configuration
+in `config_file`.
 """
-function update_timespan!(config_dict, start_date::Dates.DateTime, end_date::Dates.DateTime)
-    start_date_str = Utilities.format_start_date(start_date)
-    config_dict["start_date"] = start_date_str
-    sim_length = Dates.Second(end_date - start_date)
-    config_dict["t_end"] = "$(sim_length.value)secs"
-    return nothing
+function member_config(config_file; start_date, stop_date, parameter_file, output_dir)
+    config_dict = ClimaCoupler.Input.get_coupler_config_dict(config_file)
+    config_dict["start_date"] = Utilities.format_start_date(start_date)
+    config_dict["t_end"] = "$(Dates.value(Dates.Second(stop_date - start_date)))secs"
+    # Later files take precedence, so the member's parameters come last
+    config_dict["coupler_toml"] = [config_dict["coupler_toml"]; parameter_file]
+    config_dict["job_id"] = member_job_id(config_file)
+    config_dict["coupler_output_dir"] = output_dir
+    config_dict["detect_restart_files"] = true
+    return config_dict
 end
 
 """
-    add_parameter_filepath!(config_dict, parameter_filepath)
+    member_diagnostics_dir(config_file, output_dir)
 
-Add the parameter toml file at `parameter_filepath` to `config_dict`.
+Return the directory with the diagnostics of the member that [`member_config`](@ref)
+configures with the same `config_file` and `output_dir`.
 """
-function add_parameter_filepath!(config_dict, parameter_filepath)
-    parameter_filepaths = get!(config_dict, "coupler_toml", String[])
-    push!(parameter_filepaths, parameter_filepath)
-    return nothing
-end
+member_diagnostics_dir(config_file, output_dir) =
+    joinpath(output_dir, member_job_id(config_file), "output_active")
+
+member_job_id(config_file) = first(splitext(basename(config_file)))
 
 """
     setup_and_emulate_diagnostics(config_dict::AbstractDict; dt = "86400secs")

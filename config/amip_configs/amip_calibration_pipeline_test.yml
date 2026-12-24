@@ -17,7 +17,7 @@ t_end: "39days"
 dt: "180secs"
 dt_cpl: "180secs"
 dt_seaice: "180secs"
-checkpoint_dt: "900days"
+checkpoint_dt: "10days"
 
 ### Coupler ###
 mode_name: "subseasonal"

@@ -15,6 +15,20 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
   - Variables missing from the output or without observations are skipped with a warning,
     and runs longer than the observations are compared over the overlap instead of failing.
 
+#### Calibration forward model
+  - `CalibrationTools.member_config` builds the configuration of a member, and each member
+    saves it to `coupler_config.yml` in its directory.
+  - **Breaking:** `CalibrationTools.update_timespan!` and
+    `CalibrationTools.add_parameter_filepath!` are removed. Use
+    `CalibrationTools.member_config`.
+  - `checkpoint_dt` is read from the model YAML instead of being fixed at 10 days.
+  - **Breaking:** the parameter sweep in `experiments/calibration/param_sweep` is removed.
+  - Fixed the dates of calibrations with several `sample_date_ranges`. Iteration `i`
+    simulated range `i + 1`, but was compared against range `i`.
+  - **Breaking:** `CalibrateConfig` has one entry in `sample_date_ranges` per iteration, without
+    the extra one at the end. Observations generated before this change have to be generated
+    again.
+
 v0.4.0
 -------
 

@@ -15,7 +15,7 @@ t_end: "39days"
 dt: "150secs"
 dt_cpl: "150secs"
 dt_seaice: "150secs"
-checkpoint_dt: "900days"
+checkpoint_dt: "10days"
 
 ### Coupler ###
 mode_name: "amip"

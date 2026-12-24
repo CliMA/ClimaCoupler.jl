@@ -31,9 +31,9 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
     )
     config = CalibrationTools.CalibrateConfig(; valid_config_args...)
 
-    # The targets are used in order, one per iteration plus one.
+    # The targets are used in order, one per iteration.
     @test config.sample_date_ranges ==
-          [(Dates.DateTime(y, 1), Dates.DateTime(y, 2)) for y in (2010, 2011, 2010, 2011)]
+          [(Dates.DateTime(y, 1), Dates.DateTime(y, 2)) for y in (2010, 2011, 2010)]
 
     function make_calibrate_config(; kwargs...)
         CalibrationTools.CalibrateConfig(; valid_config_args..., kwargs...)
@@ -429,7 +429,7 @@ if !isnothing(Base.find_package("ClimaCalibrate")) &&
             priors = prior,
         )
         son_obs = build_observation_vector([var], Dict{String, Any}(), son_cfg)
-        @test length(son_obs) == 2
+        @test length(son_obs) == 1
         @test effective_entries(first(son_obs), son_cfg.observables) ==
               Float64(length(EKP.get_obs(first(son_obs))))
 
@@ -484,35 +484,62 @@ if !isnothing(Base.find_package("ClimaCalibrate")) &&
     end
 end
 
-@testset "Calibration utilities" begin
-    # Test adding parameter toml files
-    config_dict = Dict()
-    parameter_toml_file1 = "parameters1.toml"
-    parameter_toml_file2 = "parameters2.toml"
-    CalibrationTools.add_parameter_filepath!(config_dict, parameter_toml_file1)
+@testset "Member simulations" begin
+    config_file =
+        joinpath(pkgdir(ClimaCoupler), "config", "amip_configs", "amip_calibration.yml")
+    october = (Dates.DateTime(2010, 10), Dates.DateTime(2010, 11))
+    november = (Dates.DateTime(2010, 11), Dates.DateTime(2010, 12))
+    config = CalibrationTools.CalibrateConfig(;
+        config_file,
+        observables = [
+            CalibrationTools.Observable(name = "pr", reduce = identity, noise_sd = 0.1),
+        ],
+        n_iterations = 3,
+        sample_date_ranges = [october, november],
+        spinup = Dates.Month(1),
+        output_dir = ".",
+        priors = :test_priors,
+    )
 
-    @test config_dict["coupler_toml"] == [parameter_toml_file1]
+    # Each iteration simulates its own target window, starting one spinup earlier.
+    @test CalibrationTools.simulation_dates(config, 1) ==
+          (Dates.DateTime(2010, 9), Dates.DateTime(2010, 11))
+    @test CalibrationTools.simulation_dates(config, 2) ==
+          (Dates.DateTime(2010, 10), Dates.DateTime(2010, 12))
+    @test CalibrationTools.simulation_dates(config, 3) ==
+          CalibrationTools.simulation_dates(config, 1)
 
-    CalibrationTools.add_parameter_filepath!(config_dict, parameter_toml_file2)
-    @test config_dict["coupler_toml"] == [parameter_toml_file1, parameter_toml_file2]
+    start_date, stop_date = CalibrationTools.simulation_dates(config, 1)
+    config_dict = CalibrationTools.member_config(
+        config_file;
+        start_date,
+        stop_date,
+        parameter_file = "parameters.toml",
+        output_dir = "member_001",
+    )
+    @test config_dict["start_date"] == "20100901"
+    @test config_dict["t_end"] == "$(61 * 86400)secs"
+    @test config_dict["coupler_toml"] == ["parameters.toml"]
+    @test config_dict["coupler_output_dir"] == "member_001"
+    @test config_dict["detect_restart_files"]
+    @test config_dict["checkpoint_dt"] == "10days"
 
-    # Test updating tspan
-    config_dict = Dict()
-    start_date = Dates.DateTime(2010, 12, 13)
-    end_date = Dates.DateTime(2012)
-    CalibrationTools.update_timespan!(config_dict, start_date, end_date)
-    @test config_dict["start_date"] == "20101213"
-    @test config_dict["t_end"] == "$((Dates.Second(end_date - start_date)).value)secs"
+    @test CalibrationTools.member_diagnostics_dir(config_file, "member_001") ==
+          joinpath("member_001", config_dict["job_id"], "output_active")
 
-    config_dict["start_date"] == "20501213"
-    config_dict["t_end"] == "0secs"
-    CalibrationTools.update_timespan!(config_dict, start_date, end_date)
-    @test config_dict["start_date"] == "20101213"
-    @test config_dict["t_end"] == "$((Dates.Second(end_date - start_date)).value)secs"
-
+    # A start at noon, with a model configuration that has its own parameter file.
     noon = Dates.DateTime(2019, 12, 31, 12)
-    CalibrationTools.update_timespan!(config_dict, noon, noon + Dates.Day(1))
+    config_dict = CalibrationTools.member_config(
+        joinpath(dirname(config_file), "amip_simple_atmos_calibration.yml");
+        start_date = noon,
+        stop_date = noon + Dates.Day(1),
+        parameter_file = "parameters.toml",
+        output_dir = "member_001",
+    )
     @test config_dict["start_date"] == "20191231-1200"
+    @test config_dict["t_end"] == "86400secs"
+    # Later files take precedence, so the member's parameters have to be last
+    @test basename.(config_dict["coupler_toml"]) == ["simple_atmos.toml", "parameters.toml"]
 end
 
 """

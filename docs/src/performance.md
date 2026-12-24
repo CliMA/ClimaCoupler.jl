@@ -22,92 +22,139 @@ julia --project=experiments/AMIP experiments/AMIP/run_simulation.jl \
     --config_file config/amip_configs/amip.yml --reuse_compiled_code my_amip
 ```
 
-You can also write `reuse_compiled_code: "my_amip"` in the configuration file.
+Use this same command for every launch. There is no other step before a simulation. You can
+also write `reuse_compiled_code: "my_amip"` in the configuration file.
 
 **What you see.** The first launch prints `Compiling the code "my_amip" in a second Julia
-process and saving it`. When the code is saved, the run starts. Later launches print
+process and saving it`. When the code is saved, the run starts. Saving takes longer than an
+ordinary start. Later launches skip most of the compilation and print
 
 ```
 ┌ Info: Using the compiled code "my_amip", saved with /home/me/ClimaCoupler.jl/config/amip_configs/amip.yml on 2026-12-23 17:04. This launch only compiles what that run didn't need. [...]
 ```
 
-The first launch takes up to three times as long as usual until the first coupling step ends.
-Later launches are much faster. For the AMIP configuration
-`config/longrun_configs/amip_progedmf_1m_land.yml` on an A100 GPU, the first coupling step ends
-1.5 minutes after the start instead of 17. For an AMIP run with `h_elem = 4` on one CPU core, it
-ends after 2 minutes instead of 11.
+If several launches with the same name start at the same time, the first one saves the code
+and the others compile as usual. Nothing is damaged.
 
-**Is this for me?**
+**When it pays off.** Use it if you launch the same model more than a few times without
+editing its code or updating packages in between.
 
-- Yes, if you launch the same model at least four times without editing its code or updating
-  packages in between. Restarts, other dates, other parameters, and other output directories
-  are fine, because a launch only compiles what these changes affect.
-- No, for a single run, or if you edit code between launches. After an edit, a launch says
-  that it can't use the saved code and compiles as usual.
+### What the saved code depends on
 
-### Saving the code before a run, or again
+A change of the configuration is fine, see "One name for several configurations" below.
+After one of the following changes, a launch can't use the saved code. It prints a warning
+and compiles as usual, until you save the code again.
 
-A launch only saves code if there is none with this name. It never replaces saved code by
-itself. The function `save_compiled_code` does both. It saves the code for a configuration
-file without starting the run, and replaces what was saved under the same name. Call it from
-the top folder of the repository.
+- You edited ClimaCoupler or one of its packages, even if you undid the edit.
+- You updated a package, or added one with `Pkg.develop`.
+- You use another version of Julia, other options of Julia such as `--check-bounds=yes`, or
+  another kind of machine.
+
+Each copy of the repository has its own saved code, also two git worktrees with the same
+source. AMIP and CMIP, and CPU and GPU, are saved separately as well. The option works on
+one GPU, with any number of Julia threads, or on one CPU thread. Runs with MPI or with
+several CPU threads can't use it.
+
+If you work with many copies of the repository, Julia can delete a file that the saved code
+needs, although you changed nothing. By default, it only keeps the 10 most recently used
+compiled files of each package. To keep more, add this line to your `~/.bashrc`.
+
+```bash
+export JULIA_MAX_NUM_PRECOMPILE_FILES=30
+```
+
+Every Julia session needs this setting, because a session without it can still delete a
+file. More files need more disk space in `~/.julia`.
+
+### One name for several configurations
+
+Different configurations can share a name. The saved code comes from one run, the first one
+with this name or the one that you gave to `save_compiled_code`. It doesn't have to be from
+exactly the configuration that you launch. A launch loads the code that fits, compiles the
+rest each time, and gives the same results as without the option.
+
+How much fits depends on the change. For example, restarts and runs with other dates or
+parameters load nearly everything, while another number of vertical levels compiles much of
+the atmosphere again. With another land model or microphysics scheme, a run still loads most
+of its code. With a very different atmosphere setup, the saved code still helps, but much
+more is compiled at every launch. If you launch such a run often, give it its own name.
+
+### In a Julia session
+
+Write the name in the configuration file, start `julia --project=experiments/AMIP` in the
+top folder of the repository, and call `reuse_compiled_code` before you set up the
+simulation.
+
+```julia
+using Revise # only if you edit code, and always before the model
+include("experiments/AMIP/code_loading.jl")
+include("experiments/reuse_compiled_code.jl")
+
+config_file = "config/amip_configs/amip.yml"
+reuse_compiled_code(config_file)
+cs = CoupledSimulation(config_file)
+step!(cs) # or run!(cs) for the whole simulation
+```
+
+### Editing code
+
+This section is only about edits of the source. A change of the configuration doesn't need
+any of it.
+
+After an edit of ClimaCoupler, or of a component such as ClimaAtmos or ClimaLand that you
+added with `Pkg.develop`, a new Julia session can't use the saved code. So keep one session
+open while you edit, and let [Revise](https://timholy.github.io/Revise.jl) pick up the
+changes. Start it with the lines above. After an edit, run the last two lines again. Julia
+only compiles what depends on the edit. For most functions that is little, but for a basic
+function of ClimaCore it is almost everything.
+
+- `Pkg.develop` changes the path of a package, so save the code once more after it.
+- When you are done editing and plan more than a few launches, call
+  `save_compiled_code(config_file)`.
+- If you start a new session after each edit, leave the option off.
+
+### Saving the code without a run
+
+The function `save_compiled_code` saves the code for a configuration file and doesn't start
+a run. If there is code with the same name, it is replaced. Most runs don't need this
+function. Call it in these cases.
+
+- **Before an ensemble or many jobs**, so that all of them can use the code.
+- **When launches can't use the saved code anymore**, and you plan more than a few launches.
+  A launch never replaces saved code.
+- **When launches still compile for minutes.** The line `Set up CoupledSimulation (...,
+  compile ...)` shows the time. This happens if the configuration has changed a lot since
+  the code was saved.
 
 ```bash
 julia --project=experiments/AMIP -e 'include("experiments/reuse_compiled_code.jl");
     save_compiled_code("config/amip_configs/amip.yml")' -- --reuse_compiled_code my_amip
 ```
 
-If the configuration file contains the name, leave out the part after `--`. In a Julia session
-that has loaded `experiments/AMIP/code_loading.jl`, the same two calls work. Every launch
-prints this command with its own paths and name, ready to copy. If you start your runs with
-other options of Julia, such as `--check-bounds=yes`, start this command with the same ones.
-
-Call the function in these cases.
-
-- **Before an ensemble or many jobs.** If they start before the code is saved, the first one
-  saves it and the others compile as usual.
-- **When launches can't use the saved code anymore**, because you edited the model or updated a
-  package, and you plan at least four more launches.
-- **When launches still compile for minutes.** The line `Set up CoupledSimulation (...,
-  compile ...)` shows the time. This happens if the configuration has changed a lot since the
-  code was saved.
-
-On a cluster, call it in a job on the same kind of machine as the runs, with at least 25 GB of
-memory. The code for a GPU and the code for a CPU are saved separately. The old code stays
-until the new code is complete. So you can call the function while other runs use the old
-code, and if it fails, the old code is still there.
-
-### One name for several configurations
-
-Any run in the same checkout can use a name, as long as the environment (AMIP or CMIP) and the
-device are the same. The code comes from one run, the first one with this name or the one that
-you gave to `save_compiled_code`. Another configuration under this name gives the same results
-as without the option. It loads what both have in common and compiles the rest at every launch.
-
-Runs that differ in dates or parameters have most of the code in common. For a run with other
-component models or another atmosphere setup, use another name.
+If the configuration file contains the name, leave out the part after `--`, or make the same
+two calls in a Julia session. Every launch prints this command with its own paths and name,
+ready to copy. Start it with the same options of Julia as your runs. On a cluster, call it
+in a job on the same kind of machine as the runs, with roughly 25 GB of memory. Runs can use
+the old code until the new code is complete. If the function fails, the old code is still
+there.
 
 ### If it doesn't work
 
-None of these cases stops a run. It compiles as usual, as if the option was not set.
+The run then compiles as usual, as if the option was not set. The launch prints `The
+compiled code "my_amip" can't be used` and a reason.
 
-| The launch prints | What to do |
+| Reason | What to do |
 |:--- |:--- |
-| The compiled code can't be used, because the model code, a package, or an option of Julia changed | Nothing for a few runs. For many runs, save the code again. Julia's own reason is in parentheses. An edit that you undo still counts as a change. |
-| The compiled code could not be saved | Look for the error above the message. An error of the model also stops an ordinary run. Fix it, and save the code again. |
-| The compiled code isn't complete | Another launch is saving it, or was stopped while it did. If no launch is saving it, save the code again. |
-| Compiled code can only be reused on one GPU or one CPU thread | Runs with MPI or with several CPU threads can't use this option. |
+| The model code, a package, or an option of Julia is not the same | Nothing for a few runs. For many runs, save the code again. Julia's own reason is in parentheses. If you changed nothing, see the hint for many copies of the repository above. |
+| The code could not be saved | Look for the error above the message. An error of the model also stops an ordinary run. Fix it, and save the code again. With `Method overwriting is not permitted`, a package can't be compiled ahead of time. The warning before it names the package. Another version of this package may work. |
+| It isn't complete | Another launch is saving it, or was stopped while it did. If no launch is saving it, save the code again. |
 
 ### Good to know
 
 - The saved code is in `experiments/AMIP/compiled_code` or `experiments/CMIP/compiled_code`,
-  in one folder of 1 to 3 GB for each name and device. Git ignores it.
+  in one folder of a few GB for each name and device. Git ignores it.
 - Code that first runs after the saved steps is compiled during the simulation. If that
   takes long, increase `compiled_code_steps` (10 by default) and save the code again.
-- With [Revise](https://timholy.github.io/Revise.jl), load Revise first, as usual. The saved
-  code makes the start of the session faster, and an edit during the session only compiles
-  what depends on it. The next session after an edit compiles everything again, so this
-  helps most if you keep a session open.
 
 ## CPU vs GPU performance
 

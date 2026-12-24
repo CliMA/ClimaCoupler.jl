@@ -1,20 +1,15 @@
-# Save the code that a run compiles, so that later launches load it instead of compiling it
-# again. For users: "Reusing compiled code" in `docs/src/performance.md`.
+# Save the code that a launch compiles, so that later launches load it. How to use this:
+# "Reusing compiled code" in `docs/src/performance.md`.
 #
-# How it works: Julia compiles a function when it is first called, and forgets the result
-# when it exits. Only for packages does it keep compiled code in a file. So we write a tiny
-# package that sets up the simulation and takes a few coupling steps, and load it once in a
-# second Julia process: Julia then saves everything that this compiles. A launch that loads
-# the package gets the compiled code back without running the steps. Julia checks by itself
-# that the file still fits. If the model code, a package, or an option of Julia changed, it
-# refuses the file and the launch compiles as usual.
+# Julia only keeps compiled code for packages. When it compiles a package, it runs the code
+# in it, and saves everything that this compiles in a file. So we write a package that sets
+# up a simulation and takes a few coupling steps, and compile it in a second Julia process.
+# A launch that loads this package has the compiled code. If the model code, a package, or
+# an option of Julia changed, Julia refuses the file, and the launch compiles as usual.
 #
-# Julia can't save more than 2 GiB in one file, and a GPU run comes close to that. So there
-# are two packages, one for the setup and one for the coupling steps. The second loads the
-# first and saves only what is new.
-#
-# Each name has one folder, `experiments/<AMIP or CMIP>/compiled_code/<name>_<device>`, with
-# the packages and their compiled files. While they are written, it is called `..._new`.
+# Julia can't save more than 2 GiB in one file, so there are two packages, `Setup_<id>` and
+# `Steps_<id>`. They are in `experiments/<AMIP or CMIP>/compiled_code/<id>`. The id is the
+# name that the user chose, plus the device. While they are saved, the folder is `<id>_new`.
 #
 # To remove this feature, delete this file, the lines that `git grep compiled_code` finds,
 # and `PrecompileTools` in the `experiments/AMIP` and `experiments/CMIP` projects.
@@ -23,64 +18,43 @@ import ClimaComms
 ClimaComms.@import_required_backends
 import ClimaCoupler: Input, Utilities
 import FileWatching.Pidfile: trymkpidlock
-import Logging
+import Logging: Debug, with_logger
+import Test: TestLogger
 import YAML
 
 """
     reuse_compiled_code(config_file)
 
-If the option `reuse_compiled_code` is a name, load the compiled code saved under this name,
-or save it first if there is none.
-
-This never replaces saved code, because saving takes longer than compiling. It says which run
-the code is from, or why it doesn't fit, and how to save it again with `save_compiled_code`.
+Load the compiled code with the name that the option `reuse_compiled_code` has, and save it
+first if there is none. If this doesn't work, say why. The launch then compiles as usual.
 """
 function reuse_compiled_code(config_file)
     settings = compiled_code_settings(config_file)
     isnothing(settings) && return nothing
-    (; name, folder, package, package_file, supported) = settings
-    # Nothing is left to load for a second run in the same process, such as the next member
-    # of a calibration
-    folder in LOAD_PATH && return nothing
-    if !supported
+    (; name, id, folder, device_is_supported) = settings
+    folder in LOAD_PATH && return nothing # an earlier run in this session has loaded it
+    if !device_is_supported
         @warn "Compiled code can only be reused on one GPU or one CPU thread. This launch \
                compiles as usual."
         return nothing
     end
-
-    call = "save_compiled_code($(repr(abspath(config_file))))"
-    script = "include($(repr(@__FILE__))); $call"
-    options = isempty(ARGS) ? `` : `-- $ARGS`
-    command = `julia --project=$(dirname(Base.active_project())) -e $script $options`
-    how_to_save = "To save it again, run\n\n  $(strip(string(command), '`'))\n\nin a shell, \
-                   or call $call in an open Julia session."
-
-    if !isfile(package_file)
-        if isdir("$(folder)_new")
-            @warn "The compiled code \"$name\" isn't complete. Another launch is still saving \
-                   it, or saving it failed. This launch compiles as usual. $how_to_save"
-            return nothing
-        end
-        try
+    try
+        if !is_saved(folder, id)
+            isdir("$(folder)_new") && error(
+                "It isn't complete. Another launch is saving it, or saving it failed.",
+            )
             save_compiled_code(config_file)
-        catch exception
-            exception isa InterruptException && rethrow()
-            @warn "The compiled code \"$name\" could not be saved. This launch compiles as \
-                   usual. If the model caused the error, it comes up again. $how_to_save" exception
-            return nothing
         end
-    end
-
-    push!(LOAD_PATH, folder) # where Julia finds the packages
-    push!(DEPOT_PATH, folder) # and their compiled files
-    reason = why_unusable(package)
-    if isempty(reason)
-        Base.require(Main, Symbol(package))
-        @info "Using the compiled code \"$name\", $(saved_with(package_file)). This launch \
-               only compiles what that run didn't need. $how_to_save"
-    else
-        @warn "The compiled code \"$name\", $(saved_with(package_file)), can't be used, \
-               because $reason This launch compiles as usual. $how_to_save"
+        push!(LOAD_PATH, folder) # where Julia finds the packages
+        push!(DEPOT_PATH, folder) # and their compiled files
+        check_compiled_code(folder, id)
+        Base.require(Main, Symbol("Steps_$id"))
+        @info "Using the compiled code \"$name\", $(saved_with(folder, id)). This launch \
+               only compiles what that run didn't need. $(how_to_save(config_file))"
+    catch exception
+        exception isa InterruptException && rethrow()
+        @warn "The compiled code \"$name\" can't be used. This launch compiles as usual.\n\
+               $(sprint(showerror, exception))\n$(how_to_save(config_file))"
     end
     return nothing
 end
@@ -88,132 +62,148 @@ end
 """
     save_compiled_code(config_file)
 
-Save the code that a run with `config_file` compiles, under the name that the option
-`reuse_compiled_code` has in this file or on the command line. Code that was saved under this
-name before is replaced.
-
-This starts a second Julia process for the first steps of the run, but not the run itself.
-The code saved before stays until the new code is complete. So it is still there if saving
-fails, and runs that use it are not disturbed.
+Save the code that a run with `config_file` compiles, without starting the run. The option
+`reuse_compiled_code`, in this file or on the command line, gives the name. If there is code
+with this name, it is replaced when the new code is complete.
 """
 function save_compiled_code(config_file)
     settings = compiled_code_settings(config_file)
     isnothing(settings) && error("Set the option `reuse_compiled_code` to a name first.")
-    (; name, id, folder, package, package_file, supported, steps) = settings
-    supported || error("Compiled code can only be reused on one GPU or one CPU thread.")
+    (; name, id, folder, device_is_supported, steps) = settings
+    device_is_supported ||
+        error("Compiled code can only be reused on one GPU or one CPU thread.")
     replaces =
-        isfile(package_file) ? " It will replace the code $(saved_with(package_file))." : ""
+        is_saved(folder, id) ? " It will replace the code $(saved_with(folder, id))." : ""
     mkpath(dirname(folder))
-    is_saved = trymkpidlock("$folder.lock"; stale_age = 10) do
+    # A lock that was not renewed for 10 s is from a process that was killed
+    lock = trymkpidlock("$folder.lock"; stale_age = 10)
+    lock == false && error("Another process is saving the compiled code \"$name\" now.")
+    try
         @info "Compiling the code \"$name\" in a second Julia process and saving it in \
-               $folder. This takes up to three times as long as the start of an \
-               ordinary run.$replaces"
+               $folder. This takes longer than the start of an ordinary run.$replaces"
         new_folder = "$(folder)_new"
         rm(new_folder; recursive = true, force = true)
-        write_packages(new_folder, id, abspath(config_file), steps)
-        # Julia writes compiled files to the first entry of `DEPOT_PATH`
-        script = """
-        push!(LOAD_PATH, $(repr(new_folder)))
-        pushfirst!(DEPOT_PATH, $(repr(new_folder)))
-        import $package
-        exit(Base.isprecompiled(Base.PkgId($(repr(package)))) ? 0 : 1)
-        """
-        project = Base.active_project()
-        command = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $script`
-        success(pipeline(command; stdout, stderr)) ||
-            error("The second Julia process failed. Its error is printed above.")
-        # A run that uses the old files still needs them. They are deleted when this process
-        # exits, and the run keeps what it has open.
-        ispath(folder) && mv(folder, mktempdir(dirname(folder)); force = true)
+        compile_packages(new_folder, id, abspath(config_file), steps)
+        # Other runs may use the old files. Renaming them always works, and Julia deletes
+        # the temporary folder when this process exits.
+        ispath(folder) && mv(folder, joinpath(mktempdir(dirname(folder)), id))
         mv(new_folder, folder)
-        true
+    finally
+        close(lock)
     end
-    is_saved || error("Another process is saving the compiled code \"$name\" right now.")
     @info "Saved the code compiled in the setup and the first $steps coupling steps."
     return nothing
 end
 
-"""
-    compiled_code_settings(config_file)
-
-Return the `name` of the compiled code, the same with the device as an `id` for file names,
-its `folder`, the `package` to load and its `package_file`, whether the device is `supported`,
-and the number of `steps` to compile. Return `nothing` if the option is off.
-"""
+# The options for `config_file`, or `nothing` if `reuse_compiled_code` is off
 function compiled_code_settings(config_file)
     command_line = Input.parse_commandline(Input.argparse_settings())
     options = merge(command_line, YAML.load_file(config_file))
     name = string(options["reuse_compiled_code"])
     name in ("", "false", "nothing") && return nothing
     device = Utilities.get_device(options)
-    supported =
+    device_is_supported =
         !(device isa ClimaComms.CPUMultiThreaded) &&
         ClimaComms.context(device) isa ClimaComms.SingletonCommsContext
+    # The id is part of the names of the packages, which can't have other characters
     id = replace("$(name)_$(nameof(typeof(device)))", r"\W" => "_")
     folder = joinpath(dirname(Base.active_project()), "compiled_code", id)
-    package = "CompiledCode_$(id)_steps"
-    package_file = joinpath(folder, "$package.jl")
-    steps = options["compiled_code_steps"]
-    return (; name, id, folder, package, package_file, supported, steps)
+    return (; name, id, folder, device_is_supported, steps = options["compiled_code_steps"])
 end
 
-saved_with(package_file) = chopprefix(readline(package_file), "# ")
+is_saved(folder, id) = isfile(joinpath(folder, "Steps_$id.jl"))
+
+# The first line of the package `Steps_<id>` says which run the code is from
+saved_with(folder, id) = chopprefix(readline(joinpath(folder, "Steps_$id.jl")), "# ")
+
+function how_to_save(config_file)
+    call = "save_compiled_code($(repr(abspath(config_file))))"
+    script = "include($(repr(@__FILE__))); $call"
+    command = `julia --project=$(dirname(Base.active_project())) -e $script -- $ARGS`
+    return "To save it again, run\n\n  $(strip(string(command), '`'))\n\nin a shell, or \
+            call $call in an open Julia session."
+end
 
 """
-    write_packages(folder, id, config_file, steps)
+    compile_packages(folder, id, config_file, steps)
 
-Write the packages whose loading compiles the setup and the coupling steps for `config_file`.
-`@compile_workload` marks the calls whose compiled code Julia saves.
+Write the packages `Setup_<id>` and `Steps_<id>` and compile them in a second Julia process.
 
-They load what a run loads, because a package loaded later could replace some of the saved
-code. The models step one after another, because Julia can hang when two tasks compile at
-the same time.
+`@compile_workload` marks the call whose compiled code Julia saves. `Steps_<id>` loads
+`Setup_<id>`, so its file only has the code that is new. Both have the same packages loaded
+as a run, because a package that is loaded later can make Julia discard compiled code.
 """
-function write_packages(folder, id, config_file, steps)
-    mkpath(folder)
+function compile_packages(folder, id, config_file, steps)
     code_loading = joinpath(dirname(Base.active_project()), "code_loading.jl")
-    parts = (("setup", "", 0), ("steps", "import CompiledCode_$(id)_setup", steps))
-    for (part, import_previous, steps_in_part) in parts
-        write(
-            joinpath(folder, "CompiledCode_$(id)_$part.jl"),
-            """
-            # saved with $config_file on $(Libc.strftime("%Y-%m-%d %H:%M", time()))
-            module CompiledCode_$(id)_$part
-            $import_previous
-            # The first depot is the folder of this package. Downloads belong in the usual one.
-            push!(DEPOT_PATH, popfirst!(DEPOT_PATH))
-            include($(repr(code_loading)))
-            import PrecompileTools
-            PrecompileTools.@compile_workload begin
-                copy!(ARGS, $(repr(ARGS)))
-                config_dict = Input.get_coupler_config_dict($(repr(config_file)))
-                config_dict["coupler_output_dir"] = mktempdir()
-                config_dict["step_concurrently"] = false
-                config_dict["overlap_slow_surfaces"] = false
-                cs = CoupledSimulation(config_dict)
-                foreach(_ -> step!(cs), 1:$steps_in_part)
-            end
-            end
-            """,
-        )
-    end
+    inputs = "$(repr(config_file)), $(repr(ARGS))"
+    # Julia writes the two compiled packages to the first depot, which is `folder`. Other
+    # packages that it compiles and files that it downloads belong in the usual depot.
+    use_usual_depot = "push!(DEPOT_PATH, popfirst!(DEPOT_PATH))"
+    setup_package = """
+        module Setup_$id
+        $use_usual_depot
+        include($(repr(code_loading)))
+        include($(repr(@__FILE__)))
+        import PrecompileTools
+        PrecompileTools.@compile_workload run_first_steps($inputs, 0)
+        end
+        """
+    steps_package = """
+        # saved with $config_file on $(Libc.strftime("%Y-%m-%d %H:%M", time()))
+        module Steps_$id
+        import Setup_$id
+        $use_usual_depot
+        import PrecompileTools
+        PrecompileTools.@compile_workload Setup_$id.run_first_steps($inputs, $steps)
+        end
+        """
+    script = """
+        push!(LOAD_PATH, $(repr(folder)))
+        pushfirst!(DEPOT_PATH, $(repr(folder)))
+        import Steps_$id
+        exit(Base.isprecompiled(Base.PkgId("Steps_$id")) ? 0 : 1)
+        """
+    mkpath(folder)
+    write(joinpath(folder, "Setup_$id.jl"), setup_package)
+    write(joinpath(folder, "Steps_$id.jl"), steps_package)
+    project = Base.active_project()
+    command = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $script`
+    success(pipeline(command; stdout, stderr)) || error(
+        "The code could not be saved. The error of the second Julia process is printed \
+         above. If the model caused it, it also stops a run. If there is no error, the \
+         model code changed in the meantime, or a package has `__precompile__(false)`.",
+    )
     return nothing
 end
 
-"""
-    why_unusable(package)
+# Set up the simulation as a run does, and take the first coupling steps
+function run_first_steps(config_file, command_line, steps)
+    copy!(ARGS, command_line)
+    config_dict = Input.get_coupler_config_dict(config_file)
+    overrides = (
+        "coupler_output_dir" => mktempdir(),
+        # Julia can hang when two tasks compile at the same time
+        "step_concurrently" => false,
+        "overlap_slow_surfaces" => false,
+    )
+    for (option, value) in overrides
+        haskey(config_dict, option) ||
+            error("`run_first_steps` sets the option `$option`, which doesn't exist.")
+        config_dict[option] = value
+    end
+    cs = CoupledSimulation(config_dict)
+    foreach(_ -> step!(cs), 1:steps)
+    return nothing
+end
 
-Return why Julia refuses the code saved for `package`, or an empty string if it accepts it.
-"""
-function why_unusable(package)
-    messages = IOBuffer()
-    logger = Logging.SimpleLogger(messages, Logging.Debug)
-    usable = Logging.with_logger(() -> Base.isprecompiled(Base.PkgId(package)), logger)
-    usable && return ""
+# Throw an error with the reason if Julia refuses the saved code
+function check_compiled_code(folder, id)
+    logger = TestLogger(; min_level = Debug)
+    usable = with_logger(() -> Base.isprecompiled(Base.PkgId("Steps_$id")), logger)
+    usable && return nothing
+    isempty(logger.logs) &&
+        error("It was saved with another version of Julia or is not complete.")
     # Julia logs each file it looks at, the one it refuses last
-    details = last(split(String(take!(messages)), "Debug: "))
-    isempty(details) &&
-        return "it was saved with another version of Julia or is not complete."
-    julia_reason = first(split(details, '\n'))
-    return "the model code, a package, or an option of Julia changed ($julia_reason)."
+    error("The model code, a package, or an option of Julia is not the same as when it \
+           was $(saved_with(folder, id)) ($(last(logger.logs).message)).")
 end

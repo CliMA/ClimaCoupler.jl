@@ -106,6 +106,8 @@ Note: the `mode_name` determines which Julia environment to use. Use `experiment
 | `--device` | String | `"auto"` | `auto`, `CPUSingleThreaded`, `CPUMultiThreaded`, `CUDADevice` | Device type to control running on CPU or GPU |
 | `--step_concurrently` | Bool | `false` | `true`, `false` | Step sea ice and ocean in their own task while land and atmosphere step; only worthwhile on a GPU. See [SimCoordinator](@ref) |
 | `--overlap_slow_surfaces` | Bool | `false` | `true`, `false` | Run each ocean/sea ice step across the coupling steps it spans, so the atmosphere sees a lagged ocean; requires `step_concurrently`. See [SimCoordinator](@ref) |
+| `--reuse_compiled_code` | String | `""` | Any name | Name for the compiled code of this run. The first launch with a name saves the code that it compiles, and later launches with the same name load it. See [Reusing compiled code](@ref) |
+| `--compiled_code_steps` | Int | `10` | Any positive integer | Number of coupling steps to run while saving compiled code, see `reuse_compiled_code`. Code that runs in none of these steps is compiled during the simulation; more steps only make saving slower |
 
 #### Time information
 

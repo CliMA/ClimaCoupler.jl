@@ -4,6 +4,13 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Reuse compiled code between launches
+With the new option `reuse_compiled_code`, the first launch with a given name saves the code
+that it compiles, and later launches with the same name load it. The function
+`save_compiled_code` in `experiments/reuse_compiled_code.jl` saves the code without a run, or
+again after a change. The option is off by default. See "Reusing compiled code" in the
+documentation.
+
 #### Leaderboard: `CoupledModelEvaluation`
 The bias plots, the leaderboard, and `leaderboard_rmse.csv` are built on
 `SimOutput.CoupledModelEvaluation`, which loads and pairs the simulation and observational

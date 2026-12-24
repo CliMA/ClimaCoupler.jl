@@ -484,37 +484,6 @@ if !isnothing(Base.find_package("ClimaCalibrate")) &&
     end
 end
 
-@testset "Calibration utilities" begin
-    # Test adding parameter toml files
-    config_dict = Dict()
-    parameter_toml_file1 = "parameters1.toml"
-    parameter_toml_file2 = "parameters2.toml"
-    CalibrationTools.add_parameter_filepath!(config_dict, parameter_toml_file1)
-
-    @test config_dict["coupler_toml"] == [parameter_toml_file1]
-
-    CalibrationTools.add_parameter_filepath!(config_dict, parameter_toml_file2)
-    @test config_dict["coupler_toml"] == [parameter_toml_file1, parameter_toml_file2]
-
-    # Test updating tspan
-    config_dict = Dict()
-    start_date = Dates.DateTime(2010, 12, 13)
-    end_date = Dates.DateTime(2012)
-    CalibrationTools.update_timespan!(config_dict, start_date, end_date)
-    @test config_dict["start_date"] == "20101213"
-    @test config_dict["t_end"] == "$((Dates.Second(end_date - start_date)).value)secs"
-
-    config_dict["start_date"] == "20501213"
-    config_dict["t_end"] == "0secs"
-    CalibrationTools.update_timespan!(config_dict, start_date, end_date)
-    @test config_dict["start_date"] == "20101213"
-    @test config_dict["t_end"] == "$((Dates.Second(end_date - start_date)).value)secs"
-
-    noon = Dates.DateTime(2019, 12, 31, 12)
-    CalibrationTools.update_timespan!(config_dict, noon, noon + Dates.Day(1))
-    @test config_dict["start_date"] == "20191231-1200"
-end
-
 @testset "Member simulations" begin
     config_file =
         joinpath(pkgdir(ClimaCoupler), "config", "amip_configs", "amip_calibration.yml")
@@ -550,14 +519,27 @@ end
     )
     @test config_dict["start_date"] == "20100901"
     @test config_dict["t_end"] == "$(61 * 86400)secs"
-    # Later files take precedence, so the member's parameters have to be last.
-    @test last(config_dict["coupler_toml"]) == "parameters.toml"
+    @test config_dict["coupler_toml"] == ["parameters.toml"]
     @test config_dict["coupler_output_dir"] == "member_001"
     @test config_dict["detect_restart_files"]
     @test config_dict["checkpoint_dt"] == "10days"
 
     @test CalibrationTools.member_diagnostics_dir(config_file, "member_001") ==
           joinpath("member_001", config_dict["job_id"], "output_active")
+
+    # A start at noon, with a model configuration that has its own parameter file.
+    noon = Dates.DateTime(2019, 12, 31, 12)
+    config_dict = CalibrationTools.member_config(
+        joinpath(dirname(config_file), "amip_simple_atmos_calibration.yml");
+        start_date = noon,
+        stop_date = noon + Dates.Day(1),
+        parameter_file = "parameters.toml",
+        output_dir = "member_001",
+    )
+    @test config_dict["start_date"] == "20191231-1200"
+    @test config_dict["t_end"] == "86400secs"
+    # Later files take precedence, so the member's parameters have to be last
+    @test basename.(config_dict["coupler_toml"]) == ["simple_atmos.toml", "parameters.toml"]
 end
 
 """

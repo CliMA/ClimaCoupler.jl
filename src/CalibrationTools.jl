@@ -1163,38 +1163,6 @@ function regrid_to_model_levels(obs_var::ClimaAnalysis.OutputVar, model_altitude
 end
 
 """
-    update_timespan!(
-        config_dict,
-        start_date::Dates.DateTime,
-        end_date::Dates.DateTime
-    )
-
-Update "start\\_date" and "t\\_end" in `config_dict` to match `start_date` and
-`end_date`.
-
-The `start\\_date` and `end\\_date` are converted to strings and the keys
-"start_date" and "t_end" in `config_dict` are updated accordingly.
-"""
-function update_timespan!(config_dict, start_date::Dates.DateTime, end_date::Dates.DateTime)
-    start_date_str = Utilities.format_start_date(start_date)
-    config_dict["start_date"] = start_date_str
-    sim_length = Dates.Second(end_date - start_date)
-    config_dict["t_end"] = "$(sim_length.value)secs"
-    return nothing
-end
-
-"""
-    add_parameter_filepath!(config_dict, parameter_filepath)
-
-Add the parameter toml file at `parameter_filepath` to `config_dict`.
-"""
-function add_parameter_filepath!(config_dict, parameter_filepath)
-    parameter_filepaths = get!(config_dict, "coupler_toml", String[])
-    push!(parameter_filepaths, parameter_filepath)
-    return nothing
-end
-
-"""
     member_config(config_file; start_date, stop_date, parameter_file, output_dir)
 
 Return the configuration dictionary of one ensemble member.
@@ -1206,8 +1174,10 @@ in `config_file`.
 """
 function member_config(config_file; start_date, stop_date, parameter_file, output_dir)
     config_dict = ClimaCoupler.Input.get_coupler_config_dict(config_file)
-    update_timespan!(config_dict, start_date, stop_date)
-    add_parameter_filepath!(config_dict, parameter_file)
+    config_dict["start_date"] = Utilities.format_start_date(start_date)
+    config_dict["t_end"] = "$(Dates.value(Dates.Second(stop_date - start_date)))secs"
+    # Later files take precedence, so the member's parameters come last
+    config_dict["coupler_toml"] = [config_dict["coupler_toml"]; parameter_file]
     config_dict["job_id"] = member_job_id(config_file)
     config_dict["coupler_output_dir"] = output_dir
     config_dict["detect_restart_files"] = true

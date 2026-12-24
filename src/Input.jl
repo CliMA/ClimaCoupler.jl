@@ -139,6 +139,14 @@ function argparse_settings()
         help = "Boolean flag indicating whether to also report the walltime on every coupling step whose number is a power of two (1, 2, 4, 8, ...), in addition to the `walltime_dt` interval [`false` (default), `true`]"
         arg_type = Bool
         default = false
+        "--reuse_compiled_code"
+        help = "Name for the compiled code of this run [off by default]. The first launch with a name saves the code that it compiles, and later launches with the same name load it"
+        arg_type = String
+        default = ""
+        "--compiled_code_steps"
+        help = "Number of coupling steps to run while saving compiled code, see `reuse_compiled_code` [10 (default)]. Code that runs in none of these steps is compiled during the simulation; more steps only make saving slower"
+        arg_type = Int
+        default = 10
         # Space information
         "--h_elem"
         help = "Number of horizontal elements to use for the atmosphere horizontal space [16 (default)]"

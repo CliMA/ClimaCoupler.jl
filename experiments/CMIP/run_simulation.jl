@@ -37,6 +37,10 @@ include("code_loading.jl")
 # Get the configuration file from the command line
 config_file = Input.parse_commandline(Input.argparse_settings())["config_file"]
 
+# If the option `reuse_compiled_code` is set, load the compiled code of an earlier launch
+include("../reuse_compiled_code.jl")
+reuse_compiled_code(config_file)
+
 # Set up and run the coupled simulation
 cs = CoupledSimulation(config_file)
 run!(cs)

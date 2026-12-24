@@ -15,6 +15,14 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
   - Variables missing from the output or without observations are skipped with a warning,
     and runs longer than the observations are compared over the overlap instead of failing.
 
+#### Shorter first launch of CMIP simulations
+`OceananigansSimulation` and `ClimaSeaIceSimulation` are mutable structs with constant
+fields, so functions that take them compile much faster.
+
+#### Shorter setup of CMIP simulations
+The control-volume weights of the exchange grid are computed several times faster. The
+weights do not change.
+
 v0.4.0
 -------
 

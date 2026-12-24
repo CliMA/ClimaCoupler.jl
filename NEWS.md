@@ -4,6 +4,15 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### First output of instantaneous diagnostics
+The first output of the instantaneous atmosphere, land, and coupler diagnostics was computed
+before a checkpoint was restored and before the initial exchange. After a restart, it held the
+initial condition instead of the restored state. In a new run, the first `F_turb_energy` and
+`huss` were zero and the first `sftof` was 100% everywhere.
+`Interfacer.reinitialize_diagnostics!` now replaces this output once the coupled simulation is set
+up. Time-reduced diagnostics are unchanged. ClimaDiagnostics 0.4.2 is required.
+  - Component models that use ClimaDiagnostics have to extend this function.
+
 #### Leaderboard: `CoupledModelEvaluation`
 The bias plots, the leaderboard, and `leaderboard_rmse.csv` are built on
 `SimOutput.CoupledModelEvaluation`, which loads and pairs the simulation and observational

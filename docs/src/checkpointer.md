@@ -143,6 +143,18 @@ a checkpoint written with it, because the restart reads every coupler field,
 including the `slow_*` caches. See [Concurrent component stepping](@ref) for the
 stepping scheme.
 
+### Instantaneous diagnostics
+
+The first output of the instantaneous diagnostics is written when the component
+models are set up, before the checkpoint is restored.
+[`Interfacer.reinitialize_diagnostics!`](@ref) replaces it with the diagnostics
+of the restored state. Code that calls [`Checkpointer.restart!`](@ref) directly
+should also call this function once the caches are up to date.
+
+This output can still differ from the output of the original run at the same
+time for variables that the exchange overwrites, such as `ts`. A component model
+writes its output before the exchange, and the checkpoint is written after it.
+
 ### Adding checkpointing to a new component model
 
 There are two ways to add checkpoint/restart support for a new component model:

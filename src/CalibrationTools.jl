@@ -13,7 +13,6 @@ import ClimaAnalysis: NCCatalog
 import ClimaCoupler
 import ClimaCoupler.Utilities
 import ClimaUtilities.ClimaArtifacts: @clima_artifact
-import ClimaDiagnostics
 import ClimaUtilities.TimeManager: ITime
 
 # TODO: Remove this once the name is added to ClimaAnalysis
@@ -1245,11 +1244,11 @@ There is only support for emulating diagnostics of the `ClimaAtmosSimulation`.
 """
 function emulate_diagnostics!(sim, t_end)
     (; integrator, output_writers) = sim
-    diagnostics_handler =
-        integrator.callback.discrete_callbacks[end].affect!.diagnostics_handler
-    while sim.integrator.t < t_end
-        sim.integrator.t += integrator.dt
-        ClimaDiagnostics.orchestrate_diagnostics(integrator, diagnostics_handler)
+    # ClimaAtmos adds the callback for the diagnostics last
+    diagnostics_callback = last(integrator.callback.discrete_callbacks)
+    while integrator.t < t_end
+        integrator.t += integrator.dt
+        diagnostics_callback.affect!(integrator)
     end
     # Since the simulation never actually ran, we need to manually close the
     # writers ourselves

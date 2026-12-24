@@ -1,4 +1,5 @@
 using Test
+import ClimaAnalysis
 import ClimaCore as CC
 import ClimaCoupler: Interfacer, SimOutput
 import ArgParse
@@ -118,4 +119,56 @@ end
     huss.variable.compute!(out, fields, nothing, 0.0)
     @test all(parent(out) .== FT(0.015))
     foreach(d -> close(d.output_writer), handler.scheduled_diagnostics)
+end
+
+@testset "reinitialize_diagnostics!" begin
+    FT = Float64
+    space = CC.CommonSpaces.CubedSphereSpace(
+        FT;
+        radius = FT(6.371e6),
+        n_quad_points = 2,
+        h_elem = 2,
+    )
+    start_date = Dates.DateTime(2010, 1, 1)
+    t_start = Δt_cpl = 360.0
+    output_dir = mktempdir()
+
+    fields = Interfacer.init_coupler_fields(FT, Interfacer.default_coupler_fields(), space)
+    fields.q_2m .= FT(0.012)
+    diags_handler = SimOutput.diagnostics_setup(
+        fields,
+        output_dir,
+        start_date,
+        t_start,
+        "1days",
+        Δt_cpl;
+        reduction = :instantaneous,
+    )
+    cs = Interfacer.CoupledSimulation{FT}(
+        start_date,
+        fields,
+        nothing,                                        # conservation_checks
+        (t_start, 2t_start),                            # tspan
+        Δt_cpl,
+        Ref(t_start),                                   # t
+        Ref(0),                                         # step
+        Ref(-1),                                        # prev_checkpoint_t
+        (; ocean_sim = Interfacer.SurfaceStub((;))),    # model_sims
+        (),                                             # callbacks
+        (;),                                            # dir_paths
+        nothing,                                        # thermo_params
+        diags_handler,
+        false,                                          # save_cache
+        Interfacer.SteppingSchedule(false, false),
+        (;),                                            # flux_accumulators
+    )
+
+    # Change the fields after the first output, as a restart does
+    fields.q_2m .= FT(0.015)
+    Interfacer.reinitialize_diagnostics!(cs)
+    foreach(d -> close(d.output_writer), diags_handler.scheduled_diagnostics)
+
+    huss = get(ClimaAnalysis.SimDir(output_dir); short_name = "huss")
+    @test ClimaAnalysis.times(huss) == [t_start]
+    @test all(isapprox(FT(0.015)), huss.data)
 end

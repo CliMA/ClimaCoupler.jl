@@ -339,6 +339,9 @@ end
 Interfacer.close_output_writers(sim::BucketSimulation) =
     isnothing(sim.output_writer) || close(sim.output_writer)
 
+Interfacer.reinitialize_diagnostics!(sim::BucketSimulation) =
+    CD.reinitialize!(sim.integrator)
+
 """
    FieldExchanger.import_atmos_fields!(csf, sim::BucketSimulation, atmos_sim)
 

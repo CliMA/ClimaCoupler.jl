@@ -37,6 +37,23 @@ function CD.orchestrate_diagnostics(cs::Interfacer.CoupledSimulation)
 end
 
 """
+    Interfacer.reinitialize_diagnostics!(cs::CoupledSimulation)
+
+Compute the instantaneous diagnostics of the component models and the coupler
+from their current states and caches, and replace their first output.
+
+The first output is written when the diagnostics are set up, before a checkpoint
+is restored and before the initial exchange. Call this after both and before the
+first step.
+"""
+function Interfacer.reinitialize_diagnostics!(cs::Interfacer.CoupledSimulation)
+    foreach(Interfacer.reinitialize_diagnostics!, cs.model_sims)
+    isnothing(cs.diags_handler) ||
+        CD.reinitialize!(cs.diags_handler, cs.fields, nothing, cs.t[])
+    return nothing
+end
+
+"""
     diagnostics_setup(fields, output_dir, start_date, t_start,
                       coupler_diagnostics_period, coupled_dt;
                       reduction = :average)

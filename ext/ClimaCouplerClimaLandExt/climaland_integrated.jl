@@ -373,6 +373,9 @@ end
 Interfacer.close_output_writers(sim::ClimaLandSimulation) =
     isnothing(sim.output_writer) || close(sim.output_writer)
 
+Interfacer.reinitialize_diagnostics!(sim::ClimaLandSimulation) =
+    CD.reinitialize!(sim.integrator)
+
 function FieldExchanger.update_sim!(sim::ClimaLandSimulation, csf)
     # update fields for radiative transfer
     Interfacer.update_field!(sim, Val(:diffuse_fraction), csf.diffuse_fraction)

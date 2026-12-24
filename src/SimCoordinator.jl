@@ -736,6 +736,9 @@ function _build_coupled_simulation(config_dict::AbstractDict)
             )
         end
     end
+
+    # The first outputs were written before the restart and the initial exchange
+    @timed_log "Reinitialized diagnostics" Interfacer.reinitialize_diagnostics!(cs)
     Utilities.show_memory_usage()
     return cs
 end

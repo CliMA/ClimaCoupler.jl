@@ -385,6 +385,7 @@ end
     Interfacer.remap!
     Interfacer.boundary_space
     Interfacer.get_atmos_height_delta
+    Interfacer.reinitialize_diagnostics!
 ```
 
 ## Interfacer Internal Functions and Types

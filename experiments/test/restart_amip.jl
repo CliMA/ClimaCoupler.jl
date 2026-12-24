@@ -6,13 +6,15 @@
 #   second simulation
 #
 # After all these simulations are run, we compare the first and last runs. They
-# should be bit-wise identical.
+# should be bit-wise identical. We also check that the first instantaneous
+# diagnostics of the third run are the last ones of the second run.
 #
 # The content of the simulation is not the most important, but it helps if it
 # has all of the complexity possible.
 
 import ClimaComms
 ClimaComms.@import_required_backends
+import ClimaAnalysis
 import ClimaUtilities.OutputPathGenerator: maybe_wait_filesystem
 import YAML
 import Logging
@@ -38,6 +40,13 @@ maybe_wait_filesystem(ClimaComms.context(), tmpdir)
 # Parse the input config file as a dictionary
 config_file = joinpath(@__DIR__, "amip_test.yml")
 config_dict = Input.get_coupler_config_dict(config_file)
+config_dict["extra_atmos_diagnostics"] = [
+    Dict(
+        "short_name" => ["ta", "hus", "ua"],
+        "period" => "360secs",
+        "reduction_time" => "inst",
+    ),
+]
 
 # Four steps
 four_steps = deepcopy(config_dict)
@@ -188,4 +197,26 @@ cs_two_steps2 = setup_and_run(two_steps)
         delete(cs_two_steps2.model_sims.ocean_sim.cache, :SST_timevaryinginput)
 
     @test compare(ocean_cache_four, ocean_cache_two2)
+end
+
+# Only the root process writes NetCDF files
+if ClimaComms.iamroot(comms_ctx)
+    @testset "First instantaneous diagnostics after a restart" begin
+        simdir_before = ClimaAnalysis.SimDir(cs_two_steps1.dir_paths.atmos_output_dir)
+        simdir_after = ClimaAnalysis.SimDir(cs_two_steps2.dir_paths.atmos_output_dir)
+        # The exchange after the atmosphere step does not change these variables.
+        # Others, such as `ts`, differ between the output and the checkpoint.
+        for short_name in ("ta", "hus", "ua")
+            before = get(simdir_before; short_name, reduction = "inst")
+            after = get(simdir_after; short_name, reduction = "inst")
+            @test ClimaAnalysis.times(before) == [0, 360]
+            @test ClimaAnalysis.times(after) == [360, 720]
+
+            initial = ClimaAnalysis.slice(before, time = 0).data
+            checkpointed = ClimaAnalysis.slice(before, time = 360).data
+            restarted = ClimaAnalysis.slice(after, time = 360).data
+            @test restarted == checkpointed
+            @test restarted != initial
+        end
+    end
 end

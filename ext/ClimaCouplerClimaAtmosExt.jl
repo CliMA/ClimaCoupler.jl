@@ -15,6 +15,7 @@ import ClimaAtmos.Parameters as CAP
 import ClimaParams as CP
 import ClimaCore as CC
 import ClimaCore.Geometry: ⊗
+import ClimaDiagnostics as CD
 import SurfaceFluxes as SF
 import SurfaceFluxes.Parameters as SFP
 import Thermodynamics as TD
@@ -610,6 +611,9 @@ Close all output writers used by the atmos simulation.
 """
 Interfacer.close_output_writers(sim::ClimaAtmosSimulation) =
     isnothing(sim.output_writers) || foreach(close, sim.output_writers)
+
+Interfacer.reinitialize_diagnostics!(sim::ClimaAtmosSimulation) =
+    CD.reinitialize!(sim.integrator)
 
 
 # FluxCalculator.get_surface_params required by FluxCalculator (partitioned fluxes)

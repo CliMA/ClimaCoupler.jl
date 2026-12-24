@@ -64,9 +64,10 @@ steps:
 
     concurrency: 1
     concurrency_group: 'depot/${BUILDKITE_PIPELINE_SLUG}'
+    # No GPU, so that this step does not wait for one. The climacommon module pins the CUDA
+    # toolkit version, so precompilation does not need to query a driver to select it.
     agents:
       slurm_cpus_per_task: 12
-      slurm_gpus: 1
     env:
       JULIA_NUM_PRECOMPILE_TASKS: 12
       JULIA_MAX_NUM_PRECOMPILE_FILES: 50
@@ -175,17 +176,9 @@ steps:
           slurm_ntasks: 2
           slurm_mem: 32GB
 
-      - label: "GPU AMIP restarts (state and cache)"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/test/restart_amip.jl"
-        retry: *retry_policy
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        agents:
-          slurm_gpus: 1
-          slurm_mem: 32GB
-
-      - label: "GPU AMIP restarts (state only)"
-        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/test/restart_state_only.jl"
+      # Both restart tests share one process, to compile once and use one GPU
+      - label: "GPU AMIP restarts (state and cache, state only)"
+        command: "julia -O0 --color=yes --project=experiments/AMIP/ experiments/test/restart_amip_all.jl"
         retry: *retry_policy
         env:
           CLIMACOMMS_DEVICE: "CUDA"
@@ -427,27 +420,18 @@ steps:
           slurm_mem: 20GB
           slurm_gpus: 1
 
-      - label: "GPU CMIP: ClimaAtmos + integrated land + Oceananigans + ClimaSeaIce (concurrent stepping)"
+      # Both stepping modes share one process, to compile once and use one GPU
+      - label: "GPU CMIP: ClimaAtmos + integrated land + Oceananigans + ClimaSeaIce (concurrent and overlapped stepping)"
         key: "gpu_cmip_oceananigans_climaseaice"
-        command: "julia -O0 --threads=3 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $CONFIG_PATH/cmip_oceananigans_climaseaice.yml --job_id gpu_cmip_oceananigans_climaseaice"
-        artifact_paths: "output/gpu_cmip_oceananigans_climaseaice/artifacts/*"
+        command: "julia -O0 --threads=3 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/test/cmip_stepping_modes.jl"
+        artifact_paths:
+          - "output/gpu_cmip_oceananigans_climaseaice/artifacts/*"
+          - "output/gpu_cmip_oceananigans_climaseaice_overlap/artifacts/*"
         env:
           CLIMACOMMS_DEVICE: "CUDA"
         retry: *retry_policy
         agents:
-          slurm_mem: 20GB
-          slurm_cpus_per_task: 4
-          slurm_gpus: 1
-
-      - label: "GPU CMIP: ClimaAtmos + integrated land + Oceananigans + ClimaSeaIce (overlapped stepping)"
-        key: "gpu_cmip_oceananigans_climaseaice_overlap"
-        command: "julia -O0 --threads=3 --check-bounds=yes --color=yes --project=experiments/CMIP/ experiments/CMIP/run_simulation.jl --config_file $CONFIG_PATH/cmip_oceananigans_climaseaice_overlap.yml --job_id gpu_cmip_oceananigans_climaseaice_overlap"
-        artifact_paths: "output/gpu_cmip_oceananigans_climaseaice_overlap/artifacts/*"
-        env:
-          CLIMACOMMS_DEVICE: "CUDA"
-        retry: *retry_policy
-        agents:
-          slurm_mem: 20GB
+          slurm_mem: 32GB
           slurm_cpus_per_task: 4
           slurm_gpus: 1
 

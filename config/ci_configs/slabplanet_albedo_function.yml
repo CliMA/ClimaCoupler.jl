@@ -14,3 +14,7 @@ use_itime: false
 vert_diff: VerticalDiffusion
 walltime_debug: true
 check_nan_every: 1
+# TODO: remove once ClimaCore's warp-shuffle row exchange is inferable for
+# 4x4 Float64 blocks; `block_tridiagonal` (the ClimaAtmos default) fails to
+# compile on GPU in Float64 with a moist model and z_elem <= 32
+jacobian_algorithm: "manual_sparse"

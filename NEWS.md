@@ -43,40 +43,48 @@ The compat entries require Oceananigans 0.120.
   - The ocean's bottom drag is semi-implicit. `ocean_simulation` builds only the configuration
     the coupler runs, and `OceananigansSimulation` keeps the fields the coupler writes to force
     the ocean in `surface_forcing`.
+  - **Breaking:** `ocean_simulation(grid; ...)` requires `clock`, `stop_time`, `Δt`, `closure`,
+    `free_surface`, `reference_density`, `momentum_advection`, and `tracer_advection`, keeps
+    only `bottom_drag_coefficient` as optional, and drops `tracers`, `coriolis`,
+    `rotation_rate`, `gravitational_acceleration`, `equation_of_state`, `timestepper`,
+    `forcing`, `boundary_conditions`, `additional_surface_fluxes`, `biogeochemistry`,
+    `radiative_forcing`, `materialize_buoyancy_gradients`, `warn`, and `verbose`;
+    `ocean_simulation(arch, ocean_grid; ...)` drops `closure` and `Nz`, which `simple_ocean`
+    sets.
   - Precipitation, evaporation, land runoff, and the melt and growth of sea ice change the
     ocean's volume through its z-star free surface, instead of its salinity through a virtual
     salt flux. The freshwater carries no salt. Precipitation and runoff enter at the sea surface
     temperature, evaporation takes its heat through the turbulent heat flux, ice melted at its
-    base enters at the ice–ocean interface temperature, and other meltwater at 0 °C. The ocean supplies the heat that melts
-    the snow falling on open water.
-  - The ocean absorbs the shortwave below its surface, in a red band that decays over 0.35 m
-    and a blue-green band that decays over 23 m, the clearest open-ocean water (Jerlov type I).
+    base enters at the ice–ocean interface temperature, and other meltwater at 0 °C. The ocean
+    supplies the heat that melts the snow falling on open water.
+  - The ocean absorbs the shortwave below its surface, in a red band that decays over 0.35 m and
+    a blue-green band that decays over 23 m, the clearest open-ocean water (Jerlov type I).
   - The ocean is forced by the gradient of the atmospheric pressure, taken at the atmosphere's
     lowest level.
   - The sea ice–ocean interface follows the OMIP setup: the ocean loses only the turbulent heat
     flux to the ice (the conduction through the ice was counted twice), with a transfer
-    coefficient of 0.0057 and a friction velocity from the ice–ocean stress. Frazil forms at
-    the depth-dependent freezing point, and the ice–ocean drag on the ocean is semi-implicit.
+    coefficient of 0.0057 and a friction velocity from the ice–ocean stress. Frazil forms at the
+    depth-dependent freezing point, and the ice–ocean drag on the ocean is semi-implicit.
   - The atmosphere–ocean fluxes use the wind relative to the ocean's surface current.
   - The atmosphere sees the potential temperature of the ocean's top cells as the sea surface
     temperature, converted from the ocean's conservative temperature.
   - The ocean models drop their fixed roughness lengths, which COARE3 never read:
     `PrescribedOceanSimulation` and `OceanSlabParameters` no longer take `z0m` and `z0b`.
-  - The ocean has OMIP's 100 levels (1.5 m at the surface), CATKE with diffusivities capped at
-    3 m² s⁻¹, constant background diffusivity and viscosity of 1e-5 and 3e-5 m² s⁻¹, a Redi
-    diffusivity of 800 m² s⁻¹, a 50-day biharmonic timescale, implicit vertical advection above a
-    CFL of 1, 300 barotropic substeps, and an emissivity of 1.
+  - The ocean has OMIP's 100 levels (1.5 m at the surface), CATKE with diffusivities capped at 3
+    m² s⁻¹, constant background diffusivity and viscosity of 1e-5 and 3e-5 m² s⁻¹, a Redi
+    diffusivity of 800 m² s⁻¹, a 50-day biharmonic timescale, implicit vertical advection above
+    a CFL of 1, 300 barotropic substeps, and an emissivity of 1.
   - `simple_ocean` is the ocean of the coarse runs: the simplified closure on 10 exponentially
     spaced levels, with 150 barotropic substeps and the active-cells map. The
     `ocean_vertical_levels` option is removed.
-  - The sea ice–ocean drag coefficient is 5.5e-3, with the ocean velocity averaged over the top 6 m,
-    the ice is held by landfast basal stress over shallow bathymetry, its velocity vanishes on
-    coastlines (no slip, replacing the side drag), and the EVP solver takes 150 substeps.
+  - The sea ice–ocean drag coefficient is 5.5e-3, with the ocean velocity averaged over the top
+    6 m, the ice is held by landfast basal stress over shallow bathymetry, its velocity vanishes
+    on coastlines (no slip, replacing the side drag), and the EVP solver takes 150 substeps.
   - Ice and snow conduct heat as four uniformly distributed thickness categories, in the ice
     thermodynamics and in the skin-temperature balance.
   - The sea-ice roughness lengths are 5e-4 m for momentum and 5e-5 m for heat and moisture.
-  - The sea-ice albedo follows CCSM3: it depends on the ice and snow thickness and darkens as the
-    surface nears melting.
+  - The sea-ice albedo follows CCSM3: it depends on the ice and snow thickness and darkens as
+    the surface nears melting.
   - **Breaking:** CMIP checkpoints written before this change cannot be restored with
     `restart_cache = true`.
 

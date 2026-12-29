@@ -4,6 +4,13 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### First instantaneous diagnostics match the starting state
+The first output of each instantaneous diagnostic of the atmosphere, the land, and the
+coupler is recomputed after the initial exchange or the restart, with
+`ClimaDiagnostics.reinitialize!`. Before, it was written when the diagnostics were set up:
+restarted runs wrote the initial condition of the configuration, and fresh runs wrote zero
+turbulent fluxes and screen-level humidity. ClimaDiagnostics 0.4.2 is required.
+
 #### Leaderboard: `CoupledModelEvaluation`
 The bias plots, the leaderboard, and `leaderboard_rmse.csv` are built on
 `SimOutput.CoupledModelEvaluation`, which loads and pairs the simulation and observational

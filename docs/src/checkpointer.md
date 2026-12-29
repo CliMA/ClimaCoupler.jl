@@ -54,9 +54,21 @@ directory containing all the checkpoint files and the simulated times in second.
 
 If the model does not support directly reading a checkpoint, the `Checkpointer`
 module provides a straightforward way to add this feature.
-[`Checkpointer.restart!`](@ref) takes a coupled simulation, a `restart_dir`, and
-a `restart_t` and overwrites the content of the coupled simulation with what is
-in the checkpoint.
+[`Checkpointer.restart!`](@ref) takes a coupled simulation, a `restart_dir`, a
+`restart_t`, and whether to restore the caches (`restart_cache`) and overwrites
+the content of the coupled simulation with what is in the checkpoint.
+
+The diagnostics write the first output of each instantaneous diagnostic when the
+coupled simulation is constructed. A driver that calls `Checkpointer.restart!`
+itself should then recompute these outputs from the restored state, as the
+`CoupledSimulation` constructor does:
+```julia
+import ClimaDiagnostics
+
+Checkpointer.restart!(cs, restart_dir, restart_t, restart_cache)
+foreach(ClimaDiagnostics.reinitialize!, cs.model_sims)
+ClimaDiagnostics.reinitialize!(cs)
+```
 
 ## Developer notes
 

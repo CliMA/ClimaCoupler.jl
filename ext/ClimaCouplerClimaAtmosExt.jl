@@ -33,6 +33,7 @@ import ClimaCoupler:
     Models
 import ClimaUtilities.TimeManager: ITime, date
 import ClimaComms
+import ClimaDiagnostics as CD
 import Dates
 import NVTX
 
@@ -610,6 +611,8 @@ Close all output writers used by the atmos simulation.
 """
 Interfacer.close_output_writers(sim::ClimaAtmosSimulation) =
     isnothing(sim.output_writers) || foreach(close, sim.output_writers)
+
+CD.reinitialize!(sim::ClimaAtmosSimulation) = CD.reinitialize!(sim.integrator)
 
 
 # FluxCalculator.get_surface_params required by FluxCalculator (partitioned fluxes)

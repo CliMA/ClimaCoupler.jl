@@ -713,7 +713,7 @@ end
 @kernel function _surface_temperature!(θ, grid, Θ, S, C_to_K)
     i, j = @index(Global, NTuple)
     kᴺ = size(grid, 3)
-    @inbounds θ[i, j, 1] = θ_from_Θ(max(0, S[i, j, kᴺ]), Θ[i, j, kᴺ]) + C_to_K
+    @inbounds θ[i, j, 1] = θᴾ_from_θ(max(0, S[i, j, kᴺ]), Θ[i, j, kᴺ]) + C_to_K
 end
 
 Interfacer.get_field(sim::OceananigansSimulation, ::Val{:surface_temperature}) =

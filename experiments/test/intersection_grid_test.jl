@@ -991,7 +991,7 @@ end
     ϵ = FT(1)  # `Val(:emissivity)`
     SW_absorbed = (1 - α_direct) * (SW_d - SW_d_diffuse) + (1 - α_diffuse) * SW_d_diffuse
     expected_shortwave = -SW_absorbed / (reference_density * heat_capacity)
-    θ_sfc = CMIPExt.θ_from_Θ(S_sfc, T_sfc) + C_to_K
+    θ_sfc = CMIPExt.θᴾ_from_θ(S_sfc, T_sfc) + C_to_K
     expected_T =
         (-ϵ * (LW_d - σ * θ_sfc^4) - latent_heat_of_fusion * P_snow) /
         (reference_density * heat_capacity)

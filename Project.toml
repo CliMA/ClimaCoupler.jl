@@ -43,6 +43,7 @@ Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 Oceananigans = "9e8cae18-63c1-5223-a75c-80ca9d6e9a09"
 Poppler_jll = "9c32591e-4766-534b-9725-b71a8799265b"
 Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+SeawaterPolynomials = "d496a93d-167e-4197-9f49-d3af4ff8fe40"
 
 [extensions]
 ClimaCouplerCMIPExt = ["Adapt", "ClimaAtmos", "ClimaSeaIce", "ConservativeRegridding", "KernelAbstractions", "Oceananigans"]
@@ -83,6 +84,7 @@ Oceananigans = "0.119, 0.120, 0.121"
 Poppler_jll = "24"
 Printf = "1"
 Random = "1"
+SeawaterPolynomials = "0.4"
 SparseArrays = "1"
 StaticArrays = "1.9.8"
 Statistics = "1"

@@ -14,6 +14,7 @@
 import ClimaComms
 ClimaComms.@import_required_backends
 import ClimaUtilities.OutputPathGenerator: maybe_wait_filesystem
+import NCDatasets
 import YAML
 import Logging
 using Test
@@ -38,6 +39,13 @@ maybe_wait_filesystem(ClimaComms.context(), tmpdir)
 # Parse the input config file as a dictionary
 config_file = joinpath(@__DIR__, "amip_test.yml")
 config_dict = Input.get_coupler_config_dict(config_file)
+config_dict["extra_atmos_diagnostics"] = [
+    Dict{Any, Any}(
+        "short_name" => ["ta"],
+        "period" => "180secs",
+        "reduction_time" => "inst",
+    ),
+]
 
 # Four steps
 four_steps = deepcopy(config_dict)
@@ -188,4 +196,14 @@ cs_two_steps2 = setup_and_run(two_steps)
         delete(cs_two_steps2.model_sims.ocean_sim.cache, :SST_timevaryinginput)
 
     @test compare(ocean_cache_four, ocean_cache_two2)
+end
+
+@testset "First instantaneous diagnostics of a restart" begin
+    ta_output(cs) =
+        NCDatasets.NCDataset(joinpath(cs.dir_paths.atmos_output_dir, "ta_3m_inst.nc"))
+    checkpointed, restarted = ta_output(cs_two_steps1), ta_output(cs_two_steps2)
+    @test restarted["time"].var[1] == checkpointed["time"].var[end]
+    @test restarted["ta"].var[1, :, :, :] == checkpointed["ta"].var[end, :, :, :]
+    close(checkpointed)
+    close(restarted)
 end

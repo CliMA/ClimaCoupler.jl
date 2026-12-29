@@ -37,6 +37,18 @@ function CD.orchestrate_diagnostics(cs::Interfacer.CoupledSimulation)
 end
 
 """
+    CD.reinitialize!(cs::CoupledSimulation)
+
+Recompute the coupled diagnostics from the current coupler fields and replace their first
+output.
+"""
+function CD.reinitialize!(cs::Interfacer.CoupledSimulation)
+    isnothing(cs.diags_handler) ||
+        CD.reinitialize!(cs.diags_handler, cs.fields, nothing, cs.t[])
+    return nothing
+end
+
+"""
     diagnostics_setup(fields, output_dir, start_date, t_start,
                       coupler_diagnostics_period, coupled_dt;
                       reduction = :average)

@@ -6,6 +6,7 @@ This modules contains abstract types, interface templates and model stubs for co
 module Interfacer
 
 import ClimaComms
+import ClimaDiagnostics as CD
 import ClimaCore as CC
 import Dates
 import Thermodynamics as TD
@@ -546,6 +547,17 @@ This should be extended for any component model that uses
 an output writer.
 """
 close_output_writers(sim::AbstractComponentSimulation) = nothing
+
+"""
+    ClimaDiagnostics.reinitialize!(sim::AbstractComponentSimulation)
+
+Recompute the diagnostics of the given component model from its current state and cache,
+and replace their first output.
+
+This should be extended for any component model whose diagnostics are written by
+ClimaDiagnostics.
+"""
+CD.reinitialize!(sim::AbstractComponentSimulation) = nothing
 
 # Include file containing the surface stub simulation type.
 include("surface_stub.jl")

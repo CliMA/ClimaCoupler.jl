@@ -736,6 +736,10 @@ function _build_coupled_simulation(config_dict::AbstractDict)
             )
         end
     end
+
+    # The diagnostics wrote their first outputs before the restart and the initial exchange
+    foreach(CD.reinitialize!, cs.model_sims)
+    CD.reinitialize!(cs)
     Utilities.show_memory_usage()
     return cs
 end

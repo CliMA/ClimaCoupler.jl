@@ -1,45 +1,19 @@
-# One-year calibration on rsut, rlut, and pr against CERES and GPCP (Dec 2009 to Nov 2010,
-# 1-month spinup from 2009-11-01).
+# One-year calibration on rsut, rlut, net TOA radiation, and pr against CERES and GPCP
+# (Dec 2009 to Nov 2010, 1-month spinup from 2009-11-01).
 
 using Dates: DateTime, Month
+# These load the calibration pipeline of CalibrationTools
+import CairoMakie
+import ClimaAtmos
+import ClimaCalibrate
+import EnsembleKalmanProcesses
+import GeoMakie
+
 import ClimaCoupler
 import ClimaCoupler: CalibrationTools
 import EnsembleKalmanProcesses.ParameterDistributions as PD
 
-function mean_pattern_seasonal_observables(
-    name;
-    field = name,
-    global_mean_sd,
-    annual_pattern_fraction,
-    seasonal_cycle_fraction,
-    effective_entries,
-)
-    return [
-        CalibrationTools.Observable(;
-            name = "$(name)_global_mean",
-            field,
-            reduce = CalibrationTools.global_mean ∘ CalibrationTools.time_mean,
-            noise_sd = global_mean_sd,
-            effective_entries,
-        ),
-        CalibrationTools.Observable(;
-            name = "$(name)_annual_pattern",
-            field,
-            reduce = CalibrationTools.remove_global_mean ∘ CalibrationTools.time_mean,
-            model_error_fraction = annual_pattern_fraction,
-            effective_entries,
-        ),
-        CalibrationTools.Observable(;
-            name = "$(name)_seasonal_cycle",
-            field,
-            reduce = CalibrationTools.seasonal_anomaly,
-            model_error_fraction = seasonal_cycle_fraction,
-            effective_entries,
-        ),
-    ]
-end
-
-const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
+config = CalibrationTools.CalibrateConfig(;
     config_file = joinpath(
         pkgdir(ClimaCoupler),
         "config",
@@ -47,27 +21,35 @@ const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
         "amip_calibration.yml",
     ),
     # Error scales are baseline h_elem = 12 RMSE against CERES and GPCP (fraction =
-    # baseline_RMSE / observed_RMS). effective_entries = 29 gives all 9 blocks equal weight.
+    # baseline_RMSE / observed_RMS). effective_entries = 29 gives all 10 blocks equal weight.
     observables = [
-        mean_pattern_seasonal_observables(
+        CalibrationTools.mean_pattern_seasonal_observables(
             "rsut";
             global_mean_sd = 12.6,
             annual_pattern_fraction = 0.42,
             seasonal_cycle_fraction = 0.10,
             effective_entries = 29,
         )
-        mean_pattern_seasonal_observables(
+        CalibrationTools.mean_pattern_seasonal_observables(
             "rlut";
             global_mean_sd = 4.8,
             annual_pattern_fraction = 0.187,
             seasonal_cycle_fraction = 0.187,
             effective_entries = 29,
         )
-        mean_pattern_seasonal_observables(
+        CalibrationTools.mean_pattern_seasonal_observables(
             "pr";
             global_mean_sd = 0.85,
             annual_pattern_fraction = 0.316,
             seasonal_cycle_fraction = 0.534,
+            effective_entries = 29,
+        )
+        # Net TOA radiation, whose noise is the RMSE of the h_elem = 16 longrun against CERES
+        CalibrationTools.Observable(;
+            name = "rtmt_global_mean",
+            field = "rtmt",
+            reduce = CalibrationTools.global_mean ∘ CalibrationTools.time_mean,
+            noise_sd = 12.9,
             effective_entries = 29,
         )
     ],
@@ -121,3 +103,9 @@ const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
         ),
     ]),
 )
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    CalibrationTools.generate_observations(config)
+    CalibrationTools.add_workers(config)
+    CalibrationTools.calibrate(config)
+end

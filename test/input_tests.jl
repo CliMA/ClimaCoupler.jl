@@ -54,6 +54,12 @@ end
     finally
         empty!(ARGS)
     end
+
+    # Overrides replace the config file, and the component time steps follow them
+    overrides = Dict("h_elem" => 4, "dt" => "60secs")
+    config_dict = Input.get_coupler_config_dict(config_file; overrides)
+    @test config_dict["h_elem"] == 4
+    @test config_dict["component_dt_dict"]["dt_atmos"] == 60.0
 end
 
 @testset "get_coupler_args" begin

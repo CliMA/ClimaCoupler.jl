@@ -1,6 +1,3 @@
-import CairoMakie
-import GeoMakie
-
 bias_plot_extrema = Dict(
     "tas" => (-6, 6),
     "tas - ta" => (-6, 6),
@@ -43,13 +40,18 @@ function plot_bias_weekly(
     era5_vars =
         mapreduce(ClimaCalibrate.ObservationRecipe.reconstruct_vars, vcat, minibatch_obs)
 
-    sim_vars = load_and_preprocess_vars(simdir, short_names, config, sample_date_range)
+    # ClimaCouplerCalibrationExt is loaded: its `analyze_iteration` calls `plot_iteration`
+    calibration_ext = Base.get_extension(ClimaCoupler, :ClimaCouplerCalibrationExt)
+    sim_vars = calibration_ext.load_and_preprocess_vars(
+        simdir,
+        short_names,
+        config,
+        sample_date_range,
+    )
 
     # Match sim_vars with era5_vars by short_name
     var_pairs = []
     for sim_var in sim_vars
-        (ClimaAnalysis.has_longitude(sim_var) && ClimaAnalysis.has_latitude(sim_var)) ||
-            continue
         sn = ClimaAnalysis.short_name(sim_var)
         era5_idx = findfirst(v -> ClimaAnalysis.short_name(v) == sn, era5_vars)
         if !isnothing(era5_idx)
@@ -77,52 +79,26 @@ function plot_bias_weekly(
             by = ClimaAnalysis.MatchValue(),
             time = calib_start,
         )
-        cmap_extrema = get(bias_plot_extrema, sn, extrema(sim_var_t.data))
+        cmap_extrema = get(bias_plot_extrema, sn, extrema(filter(!isnan, sim_var_t.data)))
         try
             if ClimaAnalysis.has_pressure(sim_var_t)
                 for (j, pressure) in enumerate(ClimaAnalysis.pressures(sim_var_t))
-                    sim_var_t_p = ClimaAnalysis.select(
-                        sim_var_t;
-                        by = ClimaAnalysis.MatchValue(),
-                        pressure,
-                    )
-                    era5_var_t_p = ClimaAnalysis.select(
-                        era5_var_t;
-                        by = ClimaAnalysis.MatchValue(),
-                        pressure,
-                    )
-                    # Sometimes the float type of the dims don't match so we resample...
-                    # sim_var_t_p = ClimaAnalysis.resampled_as(sim_var_t_p, era5_var_t_p)
-                    ClimaAnalysis.Visualize.plot_bias_on_globe!(
+                    plot_bias!(
                         fig[i, j],
-                        sim_var_t_p,
-                        era5_var_t_p,
-                        # era5_var_t_p;
-                        # cmap_extrema,
+                        ClimaAnalysis.select(
+                            sim_var_t;
+                            by = ClimaAnalysis.MatchValue(),
+                            pressure,
+                        ),
+                        ClimaAnalysis.select(
+                            era5_var_t;
+                            by = ClimaAnalysis.MatchValue(),
+                            pressure,
+                        ),
                     )
                 end
-            elseif ClimaAnalysis.has_longitude(sim_var_t)
-                ClimaAnalysis.Visualize.plot_bias_on_globe!(
-                    fig[i, 1],
-                    sim_var_t,
-                    era5_var_t;
-                    cmap_extrema,
-                )
-            elseif ndims(sim_var_t.data) == 1
-                ClimaAnalysis.Visualize.line_plot1D!(
-                    fig[i, 1],
-                    sim_var_t;
-                    more_kwargs = Dict(:plot => Dict(:label => "model"), :axis => Dict()),
-                )
-                ax = GeoMakie.content(fig[i, 1][1, 1])
-                obs_dim = only(values(era5_var_t.dims))
-                GeoMakie.lines!(ax, obs_dim, era5_var_t.data; label = "observation")
-                GeoMakie.axislegend(ax)
             else
-                GeoMakie.Label(
-                    fig[i, 1],
-                    "$sn: model $(sim_var_t.data[]), observation $(era5_var_t.data[])",
-                )
+                plot_bias!(fig[i, 1], sim_var_t, era5_var_t; cmap_extrema)
             end
         catch e
             @error "bias plot error: $(ClimaAnalysis.short_name(sim_var_t))" exception =
@@ -135,31 +111,53 @@ function plot_bias_weekly(
 end
 
 """
-    ClimaCalibrate.analyze_iteration(
-        interface::CouplerModelInterface,
+    plot_bias!(place, sim, obs; kwargs...)
+
+Plot `sim` against `obs` at `place`: the bias on a globe, with `kwargs`, for fields with
+longitude, the two lines for 1D fields, and the two values for scalars.
+"""
+function plot_bias!(place, sim, obs; kwargs...)
+    if ClimaAnalysis.has_longitude(sim)
+        ClimaAnalysis.Visualize.plot_bias_on_globe!(place, sim, obs; kwargs...)
+    elseif ndims(sim.data) == 1
+        ClimaAnalysis.Visualize.line_plot1D!(
+            place,
+            sim;
+            more_kwargs = Dict(:plot => Dict(:label => "model"), :axis => Dict()),
+        )
+        ax = GeoMakie.content(place[1, 1])
+        GeoMakie.lines!(ax, only(values(obs.dims)), obs.data; label = "observation")
+        GeoMakie.axislegend(ax)
+    else
+        GeoMakie.Label(
+            place,
+            "$(ClimaAnalysis.short_name(sim)): model $(sim.data[]), observation $(obs.data[])",
+        )
+    end
+    return nothing
+end
+
+"""
+    CalibrationTools.plot_iteration(
+        config::CalibrationTools.CalibrateConfig,
         ekp,
-        g_ensemble,
         prior,
         output_dir,
         iteration,
     )
 
-Analyze each iteration is completed by
-- plotting the prior,
-- plotting the contrained parameters and errors,
-- plotting the G ensemble against the observation,
-- reporting the residual diagnostics,
-- plotting the bias,
-- computing the ensemble spread.
+Plot `iteration` of the calibration of `config`:
+- the prior,
+- the constrained parameters and errors,
+- the G ensemble against the observation,
+- the residual diagnostics, which are also logged,
+- the bias of the first member.
 
 Every plot is guarded so that one failing plot does not take the others with it.
-ClimaCalibrate already catches a failure of this function, so the calibration continues
-either way.
 """
-function ClimaCalibrate.analyze_iteration(
-    interface::CouplerModelInterface,
+function CalibrationTools.plot_iteration(
+    config::CalibrationTools.CalibrateConfig,
     ekp,
-    g_ensemble,
     prior,
     output_dir,
     iteration,
@@ -180,15 +178,12 @@ function ClimaCalibrate.analyze_iteration(
     guard(() -> plot_g_ensemble(plot_output_path, ekp, iteration), "G ensemble plotting")
     guard(() -> report_residual(plot_output_path, ekp, iteration), "Residual diagnostics")
 
-    (; config) = interface
     member_path = ClimaCalibrate.path_to_ensemble_member(output_dir, iteration, 1)
     simdir_path = CalibrationTools.member_diagnostics_dir(config.config_file, member_path)
     guard("Bias plotting") do
         simdir = ClimaAnalysis.SimDir(simdir_path)
         plot_bias_weekly(ekp, simdir, iteration, config; output_dir = plot_output_path)
     end
-
-    @info "Ensemble spread: $(scalar_spread(ekp))"
     return nothing
 end
 
@@ -300,17 +295,4 @@ function plot_constrained_params_and_errors(output_dir, ekp, prior)
     EKP.Visualize.plot_error_over_time(fig[1, dim_size + 2], ekp, error_metric = "loss")
     CairoMakie.save(joinpath(output_dir, "constrained_params_and_error.png"), fig)
     return nothing
-end
-
-"""
-    scalar_spread(ekp)
-
-Compute the mean over ensemble members of the squared Euclidean distance of the
-forward model outputs from the ensemble mean.
-"""
-function scalar_spread(ekp)
-    g_mean_final = EKP.get_g_mean_final(ekp)
-    g_final = EKP.get_g_final(ekp)
-    sq_dists = [sum((col .- g_mean_final) .^ 2) for col in eachcol(g_final)]
-    return Statistics.mean(sq_dists)
 end

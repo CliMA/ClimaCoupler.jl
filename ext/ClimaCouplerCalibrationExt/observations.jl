@@ -1,9 +1,3 @@
-import Statistics
-import ClimaAnalysis
-import ClimaCalibrate: ObservationRecipe, SampleBuilder
-import ClimaCoupler: CalibrationTools
-import EnsembleKalmanProcesses as EKP
-
 function covariance_scale(samples, effective_entries)
     isnothing(effective_entries) && return 1.0
     n_entries = size(SampleBuilder.get_samples(samples), 1)
@@ -162,4 +156,73 @@ function build_observation_vector(raw_vars, coverage_masks, config)
         EKP.combine_observations([obs[i] for obs in per_observable]) for
         i in eachindex(first(per_observable))
     ]
+end
+
+"""
+    lonlat_regridder(config_dict)
+
+Return a function that resamples an `OutputVar` to the longitudes and latitudes of the
+diagnostics of the coupler configuration `config_dict`.
+"""
+function lonlat_regridder(config_dict)
+    if !isnothing(get(config_dict, "netcdf_interpolation_num_points", nothing))
+        (nlon, nlat, _) = tuple(config_dict["netcdf_interpolation_num_points"]...)
+    else
+        h_elem = get(config_dict, "h_elem", 12)
+        nlon = h_elem * 4 * 3
+        nlat = nlon ÷ 2
+        @info "Using model grid from h_elem=$h_elem: $(nlon)×$(nlat)"
+    end
+    lon_vals = range(-180, 180, nlon)
+    lat_vals = range(-90, 90, nlat)
+    return var -> ClimaAnalysis.resampled_as(var; longitude = lon_vals, latitude = lat_vals)
+end
+
+function CalibrationTools.generate_observations(
+    config::CalibrationTools.CalibrateConfig;
+    data_loader = CalibrationTools.default_data_loader(),
+)
+    (; observables, sample_date_ranges, covariance_date_ranges, output_dir) = config
+    observation_vector_filepath = CalibrationTools.observation_vector_path(output_dir)
+    if isfile(observation_vector_filepath)
+        @info "Using the observations in $observation_vector_filepath"
+        return nothing
+    end
+    if any(o -> !isnothing(o.model_error_fraction), observables)
+        length(unique(covariance_date_ranges)) >= 3 ||
+            error("The config needs at least 3 distinct covariance_date_ranges")
+    end
+    mkpath(output_dir)
+
+    vars = map(unique(o.field for o in observables)) do field
+        source_data_loader = CalibrationTools.find_source_loader(data_loader, field)
+        @info "Retrieving $field from $(typeof(source_data_loader))"
+        return get(source_data_loader, field)
+    end
+
+    vars = CalibrationTools.select_pressure_levels.(vars, Ref(config.pressure_levels))
+    regridder = lonlat_regridder(
+        ClimaCoupler.Input.get_coupler_config_dict(
+            config.config_file;
+            overrides = config.config_overrides,
+        ),
+    )
+    vars = regridder.(vars)
+
+    mask_date_ranges = unique(vcat(sample_date_ranges, covariance_date_ranges))
+    coverage_masks = Dict{String, Any}()
+    for var in vars
+        mask = CalibrationTools.coverage_mask(var, mask_date_ranges)
+        isnothing(mask) || (coverage_masks[ClimaAnalysis.short_name(var)] = mask)
+    end
+
+    JLD2.save_object(CalibrationTools.coverage_mask_path(output_dir), coverage_masks)
+    observation_vec = build_observation_vector(vars, coverage_masks, config)
+    JLD2.save_object(observation_vector_filepath, observation_vec)
+
+    for (i, obs) in enumerate(observation_vec)
+        @info "Observation $i"
+        @info ObservationRecipe.reconstruct_vars(obs)
+    end
+    return observation_vec
 end

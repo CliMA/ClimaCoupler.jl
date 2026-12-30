@@ -457,14 +457,12 @@ steps:
       - label: "AMIP calibration pipeline with emulated diagnostics"
         key: "amip_test_calibration"
         command:
-          - "julia -O0 --color=yes --project=experiments/AMIP/ experiments/calibration/amip/generate_observations.jl"
-          - "julia -O0 --color=yes --project=experiments/AMIP/ experiments/calibration/amip/run_calibration.jl"
+          - "julia -O0 --color=yes --project=experiments/AMIP/ experiments/calibration/amip/pipeline_test.jl"
         retry: *retry_policy
         artifact_paths: "amip_calibration/*"
         env:
           CLIMACOMMS_DEVICE: "CPU"
           CLIMACOMMS_CONTEXT: "SINGLETON"
-          TEST_CALIBRATION: ""
         agents:
           slurm_mem: 32GB
 

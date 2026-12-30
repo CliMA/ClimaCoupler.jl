@@ -1,15 +1,77 @@
-import JLD2
-import ClimaAnalysis
-import ClimaCoupler
-import ClimaCoupler: CalibrationTools
-import ClimaCalibrate
-import ClimaCalibrate: EnsembleBuilder
-import ClimaCalibrate.Checker: SequentialIndicesChecker
-import EnsembleKalmanProcesses as EKP
+"""
+    CouplerModelInterface <: ClimaCalibrate.AbstractModelInterface
 
-# Override JLD2's default_iotype to use IOStream instead of MmapIO
-# This avoids Bus errors from memory-mapped files on Lustre filesystem
-JLD2.default_iotype() = IOStream
+A model interface struct for running the AMIP calibration pipeline.
+
+See the ClimaCalibrate.jl documentation for the methods that
+`CouplerModelInterface` should implement.
+"""
+struct CouplerModelInterface{C} <: ClimaCalibrate.AbstractModelInterface
+    "The calibration configuration"
+    config::C
+
+    "Whether the `forward_model` emulates the diagnostics instead of running the
+    simulation. The diagnostics have the correct metadata, but the values may be
+    nonsensical, so this is only for testing the pipeline."
+    emulate_diagnostics::Bool
+end
+
+"""
+    CouplerModelInterface(config; emulate_diagnostics = false)
+
+Construct a `CouplerModelInterface` from the calibration config `config`.
+"""
+CouplerModelInterface(config; emulate_diagnostics = false) =
+    CouplerModelInterface(config, emulate_diagnostics)
+
+"""
+    ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, member)
+
+Run a coupled model simulation.
+
+The configuration of the simulation is saved to `coupler_config.yml` in the directory of the
+ensemble member.
+
+This function may be called in parallel depending on the ClimaCalibrate backend
+used.
+"""
+function ClimaCalibrate.forward_model(interface::CouplerModelInterface, iter, member)
+    (; config) = interface
+    start_date, stop_date = CalibrationTools.simulation_dates(config, iter)
+    member_dir = ClimaCalibrate.path_to_ensemble_member(config.output_dir, iter, member)
+    config_dict = CalibrationTools.member_config(
+        config.config_file;
+        start_date,
+        stop_date,
+        parameter_file = ClimaCalibrate.parameter_path(config.output_dir, iter, member),
+        output_dir = member_dir,
+        overrides = config.config_overrides,
+    )
+    YAML.write_file(joinpath(member_dir, "coupler_config.yml"), config_dict)
+
+    @info "Simulation dates" start_date stop_date
+
+    if interface.emulate_diagnostics
+        @info "Emulating diagnostics for test calibration"
+        CalibrationTools.setup_and_emulate_diagnostics(config_dict)
+    else
+        ClimaCoupler.SimCoordinator.setup_and_run(config_dict)
+    end
+    @info "Completed member $member"
+    return nothing
+end
+
+const MEMBER_CODE = joinpath(@__DIR__, "member_code.jl")
+
+"""
+    ClimaCalibrate.model_interface_filepath(::CouplerModelInterface)
+
+Return the path to the file that loads the code of a member, including the definition of
+`CouplerModelInterface` and its methods.
+
+This is required to use the `ClimaCalibrate.HPCBackend`s.
+"""
+ClimaCalibrate.model_interface_filepath(::CouplerModelInterface) = MEMBER_CODE
 
 function set_unitless_units!(var)
     if ClimaAnalysis.units(var) == ""
@@ -130,4 +192,44 @@ function ClimaCalibrate.observation_map(interface::CouplerModelInterface, iterat
         error("G ensemble matrix is not completed")
 
     return g_ens
+end
+
+"""
+    ClimaCalibrate.analyze_iteration(
+        interface::CouplerModelInterface,
+        ekp,
+        g_ensemble,
+        prior,
+        output_dir,
+        iteration,
+    )
+
+Log the ensemble spread of `iteration`, and plot it with
+`CalibrationTools.plot_iteration`. ClimaCalibrate catches a failure of this function, so
+the calibration continues either way.
+"""
+function ClimaCalibrate.analyze_iteration(
+    interface::CouplerModelInterface,
+    ekp,
+    g_ensemble,
+    prior,
+    output_dir,
+    iteration,
+)
+    @info "Ensemble spread: $(scalar_spread(ekp))"
+    CalibrationTools.plot_iteration(interface.config, ekp, prior, output_dir, iteration)
+    return nothing
+end
+
+"""
+    scalar_spread(ekp)
+
+Compute the mean over ensemble members of the squared Euclidean distance of the
+forward model outputs from the ensemble mean.
+"""
+function scalar_spread(ekp)
+    g_mean_final = EKP.get_g_mean_final(ekp)
+    g_final = EKP.get_g_final(ekp)
+    sq_dists = [sum((col .- g_mean_final) .^ 2) for col in eachcol(g_final)]
+    return Statistics.mean(sq_dists)
 end

@@ -90,6 +90,55 @@ function Observable(;
 end
 
 """
+    mean_pattern_seasonal_observables(
+        name;
+        field = name,
+        global_mean_sd,
+        annual_pattern_fraction,
+        seasonal_cycle_fraction,
+        effective_entries,
+    )
+
+Return three `Observable`s of `field`: its global mean over each window, with noise
+`global_mean_sd`; the pattern of its time mean, with model error `annual_pattern_fraction`;
+and its seasonal cycle, with model error `seasonal_cycle_fraction`. They are named
+`\$(name)_global_mean`, `\$(name)_annual_pattern`, and `\$(name)_seasonal_cycle`, and each
+counts as `effective_entries` observations.
+"""
+function mean_pattern_seasonal_observables(
+    name;
+    field = name,
+    global_mean_sd,
+    annual_pattern_fraction,
+    seasonal_cycle_fraction,
+    effective_entries,
+)
+    return [
+        Observable(;
+            name = "$(name)_global_mean",
+            field,
+            reduce = global_mean ∘ time_mean,
+            noise_sd = global_mean_sd,
+            effective_entries,
+        ),
+        Observable(;
+            name = "$(name)_annual_pattern",
+            field,
+            reduce = remove_global_mean ∘ time_mean,
+            model_error_fraction = annual_pattern_fraction,
+            effective_entries,
+        ),
+        Observable(;
+            name = "$(name)_seasonal_cycle",
+            field,
+            reduce = seasonal_anomaly,
+            model_error_fraction = seasonal_cycle_fraction,
+            effective_entries,
+        ),
+    ]
+end
+
+"""
     struct CalibrateConfig{SPINUP <: Dates.Period, PRIORS}
 
 A configuration struct for keeping track of multiple fields that are of interest
@@ -99,6 +148,9 @@ ensemble members and generating observations).
 struct CalibrateConfig{SPINUP <: Dates.Period, PRIORS}
     "Configuration file to use for ClimaCoupler simulation"
     config_file::String
+
+    "Settings that replace those of `config_file` in every member"
+    config_overrides::Dict{String, Any}
 
     "The loss fields"
     observables::Vector{Observable}
@@ -136,6 +188,7 @@ end
 """
     CalibrateConfig(;
         config_file,
+        config_overrides = Dict{String, Any}(),
         observables,
         pressure_levels = 100.0 .* [200.0, 500.0, 850.0],
         n_iterations::Integer,
@@ -154,6 +207,10 @@ Keyword arguments
 =====================
 
 - `config_file`: Configuration file to use for ClimaCoupler simulation.
+
+- `config_overrides`: Settings that replace those of `config_file` in every member, such as
+  the diagnostics that the observables need. With them, a calibration can run the
+  configuration file of a model as it is.
 
 - `observables`: The loss fields, one `Observable` each, at least one. A field's observation
   comes from `default_data_loader()` and its model output from `model_var`.
@@ -186,6 +243,7 @@ Keyword arguments
 """
 function CalibrateConfig(;
     config_file,
+    config_overrides = Dict{String, Any}(),
     observables,
     pressure_levels = 100.0 .* [200.0, 500.0, 850.0],
     n_iterations::Integer,
@@ -226,6 +284,7 @@ function CalibrateConfig(;
 
     return CalibrateConfig(
         config_file,
+        Dict{String, Any}(config_overrides),
         Vector{Observable}(observables),
         Float64.(pressure_levels),
         n_iterations,
@@ -242,6 +301,64 @@ end
 
 observation_vector_path(output_dir) = joinpath(output_dir, "observation_vec.jld2")
 coverage_mask_path(output_dir) = joinpath(output_dir, "coverage_masks.jld2")
+
+"""
+    generate_observations(config::CalibrateConfig; data_loader = default_data_loader())
+
+Build the coverage masks and the observation of each target window of `config` from the
+data in `data_loader`, and save them to `config.output_dir`. Does nothing if the
+observations are there already, as when a calibration is resumed: delete them to build
+them again.
+
+Import ClimaAtmos, ClimaCalibrate, and EnsembleKalmanProcesses to use it.
+"""
+function generate_observations end
+
+"""
+    add_workers(config::CalibrateConfig[, n]; kwargs...)
+
+Add `n` workers to run the members of `config`, by default one per member, and load the
+code of a member on them.
+
+Each worker runs on one GPU with `time = config.worker_walltime`, and is relaunched when
+its job ends. `kwargs` are passed to `ClimaCalibrate.add_workers` and replace these
+settings: call `add_workers` once for each kind of worker, such as each type of GPU.
+
+Import ClimaAtmos, ClimaCalibrate, and EnsembleKalmanProcesses to use it.
+"""
+function add_workers end
+
+"""
+    calibrate(
+        config::CalibrateConfig;
+        backend = ClimaCalibrate.WorkerBackend(),
+        emulate_diagnostics = false,
+    )
+
+Run the calibration of `config` with unscented EKI, and return the final
+`EnsembleKalmanProcess`. A calibration that stopped resumes from its last completed
+iteration.
+
+The observations have to exist, see [`generate_observations`](@ref). The members run on
+`backend`, by default on the workers of [`add_workers`](@ref). After each iteration, its
+plots are saved in the directory of the iteration, see [`plot_iteration`](@ref). With
+`emulate_diagnostics`, the members write diagnostics with the right metadata but
+meaningless values instead of running, to test the pipeline.
+
+Import ClimaAtmos, ClimaCalibrate, and EnsembleKalmanProcesses to use it.
+"""
+function calibrate end
+
+"""
+    plot_iteration(config::CalibrateConfig, ekp, prior, output_dir, iteration)
+
+Plot `iteration` of the calibration of `config` in `output_dir`. [`calibrate`](@ref) calls
+it after each iteration.
+
+Import CairoMakie, ClimaCalibrate, EnsembleKalmanProcesses, and GeoMakie to use it. The
+workers do not need them.
+"""
+function plot_iteration end
 
 """
     simulation_dates(config::CalibrateConfig, iteration)
@@ -465,6 +582,8 @@ preprocess(::ERA5DataLoader, var, ::Val{:rlus}) = _preprocess_var(var)
 function _preprocess_var(var; flip_sign = false)
     short_name = ClimaAnalysis.short_name(var)
 
+    # Gaps are NaN, not missing
+    replace!(var, missing => NaN)
     flip_sign && replace!(val -> -val, var)
     issorted(ClimaAnalysis.latitudes(var)) ||
         ClimaAnalysis.reverse_dim!(var, ClimaAnalysis.latitude_name(var))
@@ -1163,17 +1282,31 @@ function regrid_to_model_levels(obs_var::ClimaAnalysis.OutputVar, model_altitude
 end
 
 """
-    member_config(config_file; start_date, stop_date, parameter_file, output_dir)
+    member_config(
+        config_file;
+        start_date,
+        stop_date,
+        parameter_file,
+        output_dir,
+        overrides = Dict{String, Any}(),
+    )
 
 Return the configuration dictionary of one ensemble member.
 
 The member runs from `start_date` to `stop_date` with the parameters in `parameter_file`. It
 writes to `output_dir` and resumes from the checkpoints it finds there. Its diagnostics are
 in [`member_diagnostics_dir`](@ref). Every other setting comes from the coupler configuration
-in `config_file`.
+in `config_file`, with the settings in `overrides` replaced.
 """
-function member_config(config_file; start_date, stop_date, parameter_file, output_dir)
-    config_dict = ClimaCoupler.Input.get_coupler_config_dict(config_file)
+function member_config(
+    config_file;
+    start_date,
+    stop_date,
+    parameter_file,
+    output_dir,
+    overrides = Dict{String, Any}(),
+)
+    config_dict = ClimaCoupler.Input.get_coupler_config_dict(config_file; overrides)
     config_dict["start_date"] = Utilities.format_start_date(start_date)
     config_dict["t_end"] = "$(Dates.value(Dates.Second(stop_date - start_date)))secs"
     # Later files take precedence, so the member's parameters come last
@@ -1188,10 +1321,12 @@ end
     member_diagnostics_dir(config_file, output_dir)
 
 Return the directory with the diagnostics of the member that [`member_config`](@ref)
-configures with the same `config_file` and `output_dir`.
+configures with the same `config_file` and `output_dir`. A member that resumed from a
+checkpoint has its diagnostics in several `output_XXXX` folders there, which
+`ClimaAnalysis.SimDir` joins.
 """
 member_diagnostics_dir(config_file, output_dir) =
-    joinpath(output_dir, member_job_id(config_file), "output_active")
+    joinpath(output_dir, member_job_id(config_file))
 
 member_job_id(config_file) = first(splitext(basename(config_file)))
 

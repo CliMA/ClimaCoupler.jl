@@ -17,15 +17,9 @@ steps:
   - wait
   - group: "Flagship AMIP calibration"
     steps:
-    - label: "Generate observations"
-      key: "gen_obs"
-      command:
-      - julia --project=experiments/AMIP/ experiments/calibration/amip/generate_observations.jl
-
     - label: "Run calibration"
-      depends_on: "gen_obs"
       command:
-        - julia --project=experiments/AMIP/ experiments/calibration/amip/run_calibration.jl
+        - julia --project=experiments/AMIP/ experiments/calibration/amip/year2010_rsut_rlut_pr.jl
       agents:
         pbs_l_walltime: "12:00:00"
       retry:

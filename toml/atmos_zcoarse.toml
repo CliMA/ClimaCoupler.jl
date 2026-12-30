@@ -1,0 +1,35 @@
+[zd_rayleigh]
+value = 20000
+type = "float"
+
+[zd_viscous]
+value = 30000
+type = "float"
+
+[cloud_liquid_water_specific_humidity_autoconversion_threshold_stratiform_scale]
+value = 4.69
+type = "float"
+
+[cloud_ice_specific_humidity_autoconversion_threshold]
+value = 8.74e-6
+type = "float"
+
+[ice_cloud_effective_radius]
+value = 1.47e-5
+type = "float"
+
+[entr_coeff]
+value = 0.338
+type = "float"
+
+[rain_autoconversion_timescale]
+value = 1680
+type = "float"
+
+[sgs_variance_horizontal_scale_factor]
+value = 1.21
+type = "float"
+
+[sgs_variance_vertical_velocity_floor]
+value = 1.08
+type = "float"

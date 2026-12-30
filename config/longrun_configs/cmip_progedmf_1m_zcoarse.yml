@@ -1,0 +1,53 @@
+FLOAT_TYPE: "Float32"
+add_isothermal_boundary_layer: false
+albedo_model: "CouplerAlbedo"
+atmos_config_file: "config/atmos_configs/climaatmos_progedmf_1m.yml"
+checkpoint_dt: "1months"
+coupler_diagnostics_period: "1months"
+coupler_diagnostics_reduction: "average"
+coupler_toml: ["toml/atmos_zcoarse.toml"]
+dt_atmos: "450secs"
+dt_cloud_fraction: "1hours"
+dt_cpl: "450secs"
+dt_land: "450secs"
+dt_microphysics_substep: "450secs"
+dt_ocean: "900secs"
+dt_physics_substep: "150secs"
+dt_rad: "1hours"
+dt_seaice: "900secs"
+dz_bottom: 50.0
+dz_top: 8000.0
+energy_check: false
+extra_atmos_diagnostics:
+  - short_name: [hur, hus, ta]
+    period: 1months
+    reduction_time: average
+    pressure_coordinates: true
+    compute_every: 6hours
+ice_model: "clima_seaice"
+insolation: "timevarying"
+land_diagnostics_period: "10days"
+land_diagnostics_reduction: "average"
+land_model: "integrated"
+land_spun_up_ic: false
+mode_name: "cmip"
+ocean_diagnostic_interval: "1months"
+ocean_diagnostic_mode: "average"
+ocean_grid: "orca"
+ocean_model: "oceananigans"
+output_default_diagnostics: true
+seaice_diagnostic_interval: "1months"
+seaice_diagnostic_mode: "average"
+start_date: "20100101"
+step_concurrently: true
+surface_setup: "PrescribedSurface"
+t_end: "1826days"
+time_varying_trace_gases: ["CO2"]
+topo_smoothing: true
+topography: "Earth"
+tracer_nonnegativity_method: "vertical_water_borrowing"
+use_intersection_grid: true
+use_itime: true
+walltime_debug: true
+z_elem: 20
+z_max: 45000.0

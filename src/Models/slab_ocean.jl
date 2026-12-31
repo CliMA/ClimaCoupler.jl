@@ -27,8 +27,6 @@ Base.@kwdef struct OceanSlabParameters{FT <: AbstractFloat}
     ρ::FT                   # density of the ocean [kg / m3]
     c::FT                   # specific heat of the ocean [J / kg / K]
     T_init::FT              # initial temperature of the ocean [K]
-    z0m::FT                 # roughness length for momentum [m]
-    z0b::FT                 # roughness length for heat [m]
     α::FT                   # albedo of the ocean [0, 1]
     ϵ::FT                   # emissivity of the ocean
     σ::FT                   # Stefan-Boltzmann constant [W / m2 / K4]
@@ -37,8 +35,7 @@ end
 
 """
     OceanSlabParameters{FT}(coupled_param_dict; h = FT(20), ρ = FT(1500),
-                            c = FT(800), T_init = FT(271), z0m = FT(5e-4),
-                            z0b = FT(5e-4),
+                            c = FT(800), T_init = FT(271),
                             α = FT(coupled_param_dict["idealized_ocean_albedo"]),
                             ϵ = FT(1), evolving_switch = FT(1))
 
@@ -50,8 +47,6 @@ Initialize the `OceanSlabParameters` object with the coupled parameters.
 - `ρ`: density of the ocean [kg / m3] (default: 1500)
 - `c`: specific heat of the ocean [J / kg / K] (default: 800)
 - `T_init`: initial temperature of the ocean [K] (default: 271)
-- `z0m`: roughness length for momentum [m] (default: 5e-4)
-- `z0b`: roughness length for heat [m] (default: 5e-4)
 - `α`: albedo of the ocean [0, 1] (default: `idealized_ocean_albedo` from the param dict)
 - `ϵ`: emissivity of the ocean (default: 1)
 - `evolving_switch`: switch to turn off the evolution of the ocean temperature [0 or 1] (default: 1)
@@ -65,8 +60,6 @@ function OceanSlabParameters{FT}(
     ρ = FT(1500),
     c = FT(800),
     T_init = FT(271),
-    z0m = FT(5e-4),
-    z0b = FT(5e-4),
     α = FT(coupled_param_dict["idealized_ocean_albedo"]),
     ϵ = FT(1),
     evolving_switch = FT(1),
@@ -76,8 +69,6 @@ function OceanSlabParameters{FT}(
         ρ,
         c,
         T_init,
-        z0m,
-        z0b,
         α,
         ϵ,
         σ = coupled_param_dict["stefan_boltzmann_constant"],
@@ -188,10 +179,6 @@ end
 # extensions required by Interfacer
 Interfacer.get_field(sim::SlabOceanSimulation, ::Val{:area_fraction}) =
     sim.integrator.p.area_fraction
-Interfacer.get_field(sim::SlabOceanSimulation, ::Val{:roughness_buoyancy}) =
-    sim.integrator.p.params.z0b
-Interfacer.get_field(sim::SlabOceanSimulation, ::Val{:roughness_momentum}) =
-    sim.integrator.p.params.z0m
 Interfacer.get_field(sim::SlabOceanSimulation, ::Val{:surface_direct_albedo}) =
     sim.integrator.p.α_direct
 Interfacer.get_field(sim::SlabOceanSimulation, ::Val{:surface_diffuse_albedo}) =

@@ -2,7 +2,7 @@
 
 julia_version = "1.10.14"
 manifest_format = "2.0"
-project_hash = "a2dfa9ca62842e9b82fa826390ed23b8caa703fa"
+project_hash = "15b841a49712733845995f7607335faeedd19bc7"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -504,7 +504,7 @@ deps = ["ArgParse", "ClimaAnalysis", "ClimaComms", "ClimaCore", "ClimaDiagnostic
 path = "../.."
 uuid = "4ade58fe-a8da-486c-bd89-46df092ec0c7"
 version = "0.4.0"
-weakdeps = ["Adapt", "CairoMakie", "ClimaAtmos", "ClimaLand", "ClimaSeaIce", "ConservativeRegridding", "GeoMakie", "KernelAbstractions", "Makie", "Oceananigans", "Poppler_jll", "Printf"]
+weakdeps = ["Adapt", "CairoMakie", "ClimaAtmos", "ClimaLand", "ClimaSeaIce", "ConservativeRegridding", "GeoMakie", "KernelAbstractions", "Makie", "Oceananigans", "Poppler_jll", "Printf", "SeawaterPolynomials"]
 
     [deps.ClimaCoupler.extensions]
     ClimaCouplerCMIPExt = ["Adapt", "ClimaAtmos", "ClimaSeaIce", "ConservativeRegridding", "KernelAbstractions", "Oceananigans"]
@@ -2698,9 +2698,9 @@ uuid = "6c6a2e73-6563-6170-7368-637461726353"
 version = "1.3.0"
 
 [[deps.SeawaterPolynomials]]
-git-tree-sha1 = "b700ec85301a323666d1c99b2ecf4670dd8b213e"
+git-tree-sha1 = "8b6eec2612728f8f5be8bdedadc11a7a5a90c31d"
 uuid = "d496a93d-167e-4197-9f49-d3af4ff8fe40"
-version = "0.3.11"
+version = "0.4.0"
 
 [[deps.Serialization]]
 uuid = "9e88b42a-f829-5b0c-bbe9-9e923198166b"

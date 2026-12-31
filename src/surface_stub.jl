@@ -5,8 +5,8 @@ An abstract type representing a simple stand-in surface model.
 Any concrete type extending this abstract type should have a `cache` field that
 contains the necessary fields for the simulation, at minimum the following:
     - `T_sfc` (surface temperature [K])
-    - `z0m` (roughness length for momentum [m])
-    - `z0b` (roughness length for tracers [m])
+    - `z0m` (roughness length for momentum [m]; `:constant` roughness only)
+    - `z0b` (roughness length for tracers [m]; `:constant` roughness only)
     - `α_direct` (direct albedo)
     - `α_diffuse` (diffuse albedo)
     - `area_fraction` (fraction of the grid cell covered by the ocean)

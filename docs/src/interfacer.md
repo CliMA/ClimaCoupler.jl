@@ -256,8 +256,8 @@ for the following properties:
 | Coupler name             | Description                                                    | Units   |
 |--------------------------|----------------------------------------------------------------|---------|
 | `area_fraction`          | fraction of the simulation grid surface area this model covers |         |
-| `roughness_buoyancy`     | aerodynamic roughness length for buoyancy                      | m       |
-| `roughness_momentum`     | aerodynamic roughness length for momentum                      | m       |
+| `roughness_buoyancy`     | roughness length for buoyancy (`:constant` roughness only)     | m       |
+| `roughness_momentum`     | roughness length for momentum (`:constant` roughness only)     | m       |
 | `surface_direct albedo`  | bulk direct surface albedo                                     |         |
 | `surface_diffuse albedo` | bulk diffuse surface albedo                                    |         |
 | `surface_temperature`    | surface temperature                                            | K       |

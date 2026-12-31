@@ -1,9 +1,11 @@
 import Oceananigans.Architectures: architecture
-import Oceananigans.Grids: Flat, topology
+import Oceananigans.Grids: Flat, topology, znode
 import Oceananigans.Operators: ℑxᶜᵃᵃ, ℑyᵃᶜᵃ, Δzᶜᶜᶜ
 import Oceananigans.Utils: KernelParameters, launch!, worksize
-import ClimaSeaIce.SeaIceThermodynamics: LinearLiquidus, melting_temperature
-import ClimaSeaIce.SeaIceDynamics: x_momentum_stress, y_momentum_stress
+import ClimaSeaIce.SeaIceThermodynamics:
+    LinearLiquidus, melting_temperature, effective_conductivity
+import ClimaSeaIce.SeaIceDynamics:
+    x_momentum_stress, y_momentum_stress, implicit_τx_coefficient, implicit_τy_coefficient
 
 #####
 ##### Friction velocity
@@ -12,19 +14,25 @@ import ClimaSeaIce.SeaIceDynamics: x_momentum_stress, y_momentum_stress
 """
     MomentumBasedFrictionVelocity
 
-A friction velocity formulation that computes the friction velocity from momentum stresses.
+A friction velocity formulation that computes the friction velocity from the sea ice–ocean
+stress.
 
 The friction velocity is computed as:
 ```math
 u_* = \\sqrt{\\frac{|\\boldsymbol{\\tau}|}{\\rho_o}}
 ```
-where τ is the magnitude of the momentum stress vector and ρᵒᶜ is the ocean reference density.
+where τ is the magnitude of the total sea ice–ocean stress and ρᵒᶜ is the ocean reference density.
 """
 struct MomentumBasedFrictionVelocity end
 
-# ϕ² is shared with ocean_simulation.jl
-@inline τᶜᶜᶜ(i, j, k, grid, τˣ, τʸ) =
-    @inbounds sqrt(ℑxᶜᵃᵃ(i, j, k, grid, ϕ², τˣ) + ℑyᵃᶜᵃ(i, j, k, grid, ϕ², τʸ))
+@inline τˣ²(i, j, k, grid, τₛ, clock, fields) =
+    x_momentum_stress(i, j, k, grid, τₛ, clock, fields)^2
+@inline τʸ²(i, j, k, grid, τₛ, clock, fields) =
+    y_momentum_stress(i, j, k, grid, τₛ, clock, fields)^2
+@inline τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) = sqrt(
+    ℑxᶜᵃᵃ(i, j, k, grid, τˣ², τₛ, clock, fields) +
+    ℑyᵃᶜᵃ(i, j, k, grid, τʸ², τₛ, clock, fields),
+)
 
 Base.summary(::MomentumBasedFrictionVelocity) = "MomentumBasedFrictionVelocity"
 
@@ -33,16 +41,26 @@ function Base.show(io::IO, ::MomentumBasedFrictionVelocity)
 end
 
 """
-    get_friction_velocity(u★, i, j, grid, τˣ, τʸ, ρᵒᶜ)
+    get_friction_velocity(u★, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ)
 
 Return the friction velocity at grid point `(i, j)`.
 
 For a constant friction velocity (`u★::Number`), returns the value directly.
-For `MomentumBasedFrictionVelocity`, computes ``u_* = \\sqrt{|\\tau| / \\rho_o}`` from momentum stresses.
+For `MomentumBasedFrictionVelocity`, computes ``u_* = \\sqrt{|\\tau| / \\rho_o}`` from the sea
+ice–ocean stress `τₛ` evaluated at level `k` with the sea ice `fields`.
 """
-@inline get_friction_velocity(u★::Number, i, j, grid, τˣ, τʸ, ρᵒᶜ) = u★
-@inline get_friction_velocity(::MomentumBasedFrictionVelocity, i, j, grid, τˣ, τʸ, ρᵒᶜ) =
-    sqrt(τᶜᶜᶜ(i, j, 1, grid, τˣ, τʸ) / ρᵒᶜ)
+@inline get_friction_velocity(u★::Number, i, j, k, grid, τₛ, clock, fields, ρᵒᶜ) = u★
+@inline get_friction_velocity(
+    ::MomentumBasedFrictionVelocity,
+    i,
+    j,
+    k,
+    grid,
+    τₛ,
+    clock,
+    fields,
+    ρᵒᶜ,
+) = sqrt(τᶜᶜᶜ(i, j, k, grid, τₛ, clock, fields) / ρᵒᶜ)
 
 #####
 ##### Three-equation heat flux
@@ -97,28 +115,28 @@ Adapt.adapt_structure(to, f::ThreeEquationHeatFlux) = ThreeEquationHeatFlux(
 
 """
     ThreeEquationHeatFlux(sea_ice::Simulation{<:SeaIceModel}, FT::DataType = Oceananigans.defaults.FloatType;
-                          heat_transfer_coefficient = 0.0095,
+                          heat_transfer_coefficient = 0.0057,
                           salt_transfer_coefficient = heat_transfer_coefficient / 35,
-                          friction_velocity = 0.002)
+                          friction_velocity = MomentumBasedFrictionVelocity())
 
 Construct a `ThreeEquationHeatFlux` whose conductive flux and internal temperature are taken from the
 thermodynamics of `sea_ice`.
 
-Default values follow Shi et al. (2021) with ``R = \\alpha_h / \\alpha_s = 35``.
+The default ratio ``R = \\alpha_h / \\alpha_s = 35`` is from Shi et al. (2021).
 
 Keyword Arguments
 =================
 
-- `heat_transfer_coefficient`: turbulent heat exchange coefficient ``\\alpha_h``. Default: 0.0095.
-- `salt_transfer_coefficient`: turbulent salt exchange coefficient ``\\alpha_s``. Default: ``\\alpha_h / 35 \\approx 0.000271``.
-- `friction_velocity`: friction velocity value or formulation. Default: 0.002.
+- `heat_transfer_coefficient`: turbulent heat exchange coefficient ``\\alpha_h``. Default: 0.0057.
+- `salt_transfer_coefficient`: turbulent salt exchange coefficient ``\\alpha_s``. Default: ``\\alpha_h / 35 \\approx 0.000163``.
+- `friction_velocity`: friction velocity value or formulation. Default: `MomentumBasedFrictionVelocity()`.
 """
 function ThreeEquationHeatFlux(
     sea_ice::OC.Simulation{<:CSI.SeaIceModel},
     FT::DataType = OC.defaults.FloatType;
-    heat_transfer_coefficient = 0.0095,
+    heat_transfer_coefficient = 0.0057,
     salt_transfer_coefficient = heat_transfer_coefficient / 35,
-    friction_velocity = convert(FT, 0.002),
+    friction_velocity = MomentumBasedFrictionVelocity(),
 )
 
     conductive_flux = sea_ice.model.ice_thermodynamics.internal_heat_flux
@@ -146,9 +164,11 @@ end
 
 Compute the heat flux at the sea ice-ocean interface using the three-equation formulation.
 
-Returns `(Q, Tᵦ, Sᵦ)` where:
-- `Q > 0` means heat flux from ocean to ice (ocean cooling)
+Returns `(Q, Tᵦ, Sᵦ, q)` where:
+- `Q = ρᵒᶜ cᵒᶜ αₕ u★ (Tᵒᶜ - Tᵦ) ℵ` is the turbulent ocean heat flux at the interface, which
+  excludes the conduction through the ice; `Q > 0` means heat flux from ocean to ice (ocean cooling)
 - `Tᵦ, Sᵦ` are the interface temperature and salinity
+- `q` is the melt rate per unit ice area [kg m⁻² s⁻¹] (positive for melting)
 """
 @inline function compute_interface_heat_flux(
     flux::ThreeEquationHeatFlux,
@@ -183,17 +203,16 @@ Returns `(Q, Tᵦ, Sᵦ)` where:
         liquidus,
     )
 
-    # Scale by ice concentration
-    Qᵢₒ = ℰ * q * ℵ
+    Qᵢₒ = ρᵒᶜ * cᵒᶜ * αₕ * u★ * (Tᵒᶜ - T★) * ℵ
 
-    return Qᵢₒ, T★, S★
+    return Qᵢₒ, T★, S★, q
 end
 
 @inline function conductive_flux_parameters(flux::ThreeEquationHeatFlux, ice_state, ℰ)
     h = ice_state.h
     hc = ice_state.hc
     Tˢⁱ = ice_state.T
-    k = flux.conductive_flux.conductivity
+    k = effective_conductivity(flux.conductive_flux, h)
     # Set κ to zero when h < hc (ice not consolidated)
     consolidated = h ≥ hc
     κ = ifelse(consolidated, k / (h * ℰ), zero(h))
@@ -339,6 +358,7 @@ function compute_sea_ice_ocean_fluxes!(interface, ocean, sea_ice, ocean_properti
     if !isnothing(dynamics)
         kernel_parameters = interface_kernel_parameters(grid)
         τₛ = dynamics.external_momentum_stresses.bottom
+        CSI.SeaIceDynamics.update_external_stress!(τₛ, grid)
         launch!(
             arch,
             grid,
@@ -402,6 +422,8 @@ end
 
     τˣ = fluxes.x_momentum
     τʸ = fluxes.y_momentum
+    λˣ = fluxes.x_momentum_coefficient
+    λʸ = fluxes.y_momentum_coefficient
     Nz = size(grid, 3)
 
     uˢⁱ = sea_ice_u_velocity
@@ -409,13 +431,15 @@ end
     hˢⁱ = ice_thickness
     ℵ = ice_concentration
     sea_ice_fields = (; u = uˢⁱ, v = vˢⁱ, h = hˢⁱ, ℵ = ℵ)
+    τₛ = sea_ice_ocean_stress
 
-    # Momentum stresses
+    # The drag ρₑ Cᴰ |Δu| (uᵒ - uⁱ) split into the implicit coefficient λ = ρₑ Cᴰ |Δu| and the
+    # explicit remainder -λ uⁱ
     @inbounds begin
-        τˣ[i, j, 1] =
-            x_momentum_stress(i, j, Nz, grid, sea_ice_ocean_stress, clock, sea_ice_fields)
-        τʸ[i, j, 1] =
-            y_momentum_stress(i, j, Nz, grid, sea_ice_ocean_stress, clock, sea_ice_fields)
+        λˣ[i, j, 1] = implicit_τx_coefficient(i, j, Nz, grid, τₛ, clock, sea_ice_fields)
+        λʸ[i, j, 1] = implicit_τy_coefficient(i, j, Nz, grid, τₛ, clock, sea_ice_fields)
+        τˣ[i, j, 1] = -λˣ[i, j, 1] * uˢⁱ[i, j, Nz]
+        τʸ[i, j, 1] = -λʸ[i, j, 1] * vˢⁱ[i, j, Nz]
     end
 end
 
@@ -450,8 +474,7 @@ end
     𝒬ⁱⁿ = fluxes.interface_heat
     Jˢ = fluxes.salt
     Jʷ = fluxes.freshwater
-    τˣ = fluxes.x_momentum
-    τʸ = fluxes.y_momentum
+    Jᴴ = fluxes.freshwater_heat_content
     T★ = interface_temperature
     S★ = interface_salinity
     Tᵒᶜ = ocean_temperature
@@ -478,7 +501,8 @@ end
         end
 
         # Melting/freezing temperature at this depth
-        Tₘ = melting_temperature(liquidus, Sᵏ)
+        z = znode(i, j, k, grid, OC.Center(), OC.Center(), OC.Center())
+        Tₘ = melting_temperature(liquidus, Sᵏ, z)
         freezing = Tᵏ < Tₘ
 
         # Compute change in ocean heat energy due to freezing.
@@ -513,14 +537,29 @@ end
     ocean_surface_state = (; T = Tᴺ, S = Sᴺ)
     ice_state = (; S = Sˢⁱ, h = hˢⁱ, hc = hc, ℵ = ℵᵢ, T = Tˢⁱ)
 
-    # Compute friction velocity
-    u★ = get_friction_velocity(flux_formulation.friction_velocity, i, j, grid, τˣ, τʸ, ρᵒᶜ)
+    sea_ice_fields = (;
+        u = sea_ice_u_velocity,
+        v = sea_ice_v_velocity,
+        h = ice_thickness,
+        ℵ = ice_concentration,
+    )
+    u★ = get_friction_velocity(
+        flux_formulation.friction_velocity,
+        i,
+        j,
+        Nz,
+        grid,
+        sea_ice_ocean_stresses,
+        clock,
+        sea_ice_fields,
+        ρᵒᶜ,
+    )
 
     # =============================================
     # Part 3: Interface heat flux
     # =============================================
     # Returns interfacial heat flux and interface T, S
-    𝒬ⁱᵒ, Tᵦ, Sᵦ = compute_interface_heat_flux(
+    𝒬ⁱᵒ, Tᵦ, Sᵦ, q = compute_interface_heat_flux(
         flux_formulation,
         ocean_surface_state,
         ice_state,
@@ -538,13 +577,14 @@ end
     # Part 4: Freshwater and salt fluxes
     # =============================================
     # Derived from the mass the sea-ice model actually exchanged with the ocean during its last step.
-    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ); the Sᴺ-weighted dilution from the
-    # freshwater volume Jʷ is applied in the coupler's ocean salinity flux.
+    # Jˢ carries only the salt held in the ice itself (Eᵢ Sˢⁱ). The ice melted at its base, ℵ q,
+    # enters at the interface temperature, and the rest of Jʷ at 0 °C.
     @inbounds begin
         Eᵢ = ice_ocean_mass_flux[i, j, 1]
         Eₛ = snow_ocean_mass_flux[i, j, 1]
         Jʷ[i, j, 1] = -(Eᵢ + Eₛ) / ρᵒᶜ
         Jˢ[i, j, 1] = Eᵢ * Sˢⁱ / ρᵒᶜ # the snow term Sˢⁿ * Eₛ drops since Sˢⁿ == 0
+        Jᴴ[i, j, 1] = Tᵦ * ℵᵢ * q / ρᵒᶜ
     end
 end
 
@@ -558,7 +598,8 @@ end
 
     @inbounds begin
         for k in 1:Nz
-            Tm = melting_temperature(liquidus, S[i, j, k])
+            z = znode(i, j, k, grid, OC.Center(), OC.Center(), OC.Center())
+            Tm = melting_temperature(liquidus, S[i, j, k], z)
             T[i, j, k] = max(T[i, j, k], Tm)
         end
     end
@@ -567,7 +608,8 @@ end
 """
     above_freezing_ocean_temperature!(ocean, grid, sea_ice)
 
-Raise the ocean temperature to the melting temperature of the local salinity wherever it lies below it.
+Raise the ocean temperature to the melting temperature at the local salinity and depth wherever it lies
+below it.
 """
 function above_freezing_ocean_temperature!(ocean, grid, sea_ice)
     T = ocean.model.tracers.T

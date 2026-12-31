@@ -544,8 +544,7 @@ NVTX.@annotate function compute_surface_fluxes!(
     gustiness_spec = SF.ConstantGustinessSpec(FT(1))
     config = @lazy SF.SurfaceFluxConfig.(roughness_params, gustiness_spec)
 
-    # Set surface velocity to zero for now
-    uv_sfc = @lazy @. (uv_int * FT(0))
+    uv_sfc = surface_velocity(csf, sim)
     fluxes = FluxCalculator.get_surface_fluxes.(
         surface_fluxes_params,
         uv_int,
@@ -567,6 +566,15 @@ NVTX.@annotate function compute_surface_fluxes!(
     update_flux_fields!(csf, sim, fluxes, accumulator)
     return nothing
 end
+
+"""
+    surface_velocity(csf, sim)
+
+Return the velocity of the surface of `sim` [m s⁻¹] on the boundary space, in the basis of
+`csf.u_int` and `csf.v_int`. Zero unless a surface model extends it; a method may use
+`csf.scalar_temp3` and `csf.scalar_temp4`.
+"""
+surface_velocity(csf, sim) = @lazy @. StaticArrays.SVector(0 * csf.u_int, 0 * csf.v_int)
 
 """
     update_flux_fields!(csf, sim::Interfacer.AbstractSurfaceSimulation, fluxes, accumulator = nothing)

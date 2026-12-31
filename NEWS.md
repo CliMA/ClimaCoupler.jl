@@ -39,7 +39,7 @@ figure. File names and the CSV are unchanged. ClimaAnalysis 0.5.26 is required.
 #### The CMIP ocean and sea ice follow the OMIP setup
 The Oceananigans ocean and ClimaSeaIce follow the OMIP setup of ClimaOcean (`OneDegree`) and
 NumericalEarth, with COARE3 atmosphere–ocean fluxes in place of OMIP's Large & Yeager fluxes.
-The compat entries require SeawaterPolynomials 0.4.
+The compat entries drop Oceananigans 0.119 and require SeawaterPolynomials 0.4.
   - The ocean's bottom drag is semi-implicit. `ocean_simulation` builds only the configuration
     the coupler runs, and `OceananigansSimulation` keeps the fields the coupler writes to force
     the ocean in `surface_forcing`.

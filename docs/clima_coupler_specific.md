@@ -31,7 +31,7 @@ Mapped to the architectural layers in
 | Coupler Core | `src/Checkpointer.jl` | JLD2-based checkpoint save/load |
 | Coupler Core | `src/Input.jl` | YAML configuration loading and parameter dispatch |
 | Coupler Core | `src/Utilities.jl` | Shared utility functions (regridding, masking, etc.) |
-| Coupler Core | `src/CalibrationTools.jl` | EKI/EnsembleKalmanProcesses helpers |
+| Coupler Core | `src/CalibrationTools.jl` | Calibration configs, observables, data loaders, and stubs of the pipeline in `ext/ClimaCouplerCalibrationExt/` |
 | Simple Models | `src/Models/` | Built-in stub component models (slab ocean, prescribed ocean/sea ice) |
 | Simple Models | `src/surface_stub.jl` | Minimal surface stub for testing (included inside `Interfacer.jl`) |
 | Output | `src/SimOutput/` | Diagnostics, benchmarks, RMSE checks, and sim-obs comparison helpers |
@@ -41,9 +41,11 @@ Mapped to the architectural layers in
 | Component Extensions | `ext/ClimaCouplerCMIPExt/` | CMIP-mode (Oceananigans + ClimaSeaIce) integration |
 | Component Extensions | `ext/ClimaCouplerCMIPMakieExt.jl` | Oceananigans-specific Makie visualization (heatmaps, extrema printing) |
 | Component Extensions | `ext/ClimaCouplerMakieExt/` | General visualization extensions (debug plots, diagnostics plots, leaderboard) |
+| Component Extensions | `ext/ClimaCouplerCalibrationExt/` | Calibration pipeline (observations, members, EKI updates) |
+| Component Extensions | `ext/ClimaCouplerCalibrationMakieExt/` | Plots of each iteration of a calibration |
 | Driver Scripts | `experiments/AMIP/` | AMIP run scripts and configuration |
 | Driver Scripts | `experiments/CMIP/` | CMIP run scripts and configuration |
-| Driver Scripts | `experiments/calibration/` | EKI calibration experiment drivers |
+| Driver Scripts | `experiments/calibration/` | One script per calibration |
 | Configuration | `config/` | YAML configuration files (CI configs, experiment presets) |
 | Tests | `test/` | Unit and integration tests (see Test groups below) |
 | Documentation | `docs/` | Documenter.jl setup; `docs/dev-guides/` is the DeveloperGuides subtree |

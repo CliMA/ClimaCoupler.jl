@@ -4,6 +4,31 @@ ClimaCoupler.jl Release Notes
 `main`
 -------
 
+#### Calibration pipeline in an extension
+The calibration pipeline is in `ClimaCouplerCalibrationExt`, which loads with ClimaAtmos,
+ClimaCalibrate, and EnsembleKalmanProcesses. Its plots are in
+`ClimaCouplerCalibrationMakieExt`, which also needs CairoMakie and GeoMakie. A calibration
+is a script that builds a `CalibrateConfig` and calls `CalibrationTools.generate_observations`,
+`CalibrationTools.add_workers`, and `CalibrationTools.calibrate`.
+- **Breaking:** `experiments/calibration/amip/generate_observations.jl`,
+  `run_calibration.jl`, and the `CALIBRATION_CONFIG` and `TEST_CALIBRATION` environment
+  variables are removed. The configs in `experiments/calibration/amip/config` are scripts
+  in `experiments/calibration/amip`.
+- `CalibrateConfig` takes `config_overrides`, settings that replace those of `config_file`
+  in every member, so a calibration can run the YAML file of a model as it is.
+  `Input.get_coupler_config_dict` and `CalibrationTools.member_config` take `overrides`.
+- `CalibrationTools.mean_pattern_seasonal_observables` builds the global-mean,
+  annual-pattern, and seasonal-cycle observables of one field.
+- `year2010_zcoarse.jl` calibrates the coarse z atmosphere of
+  `config/longrun_configs/amip_progedmf_1m_zcoarse.yml` on rsut, rlut, and pr.
+- The loss of `year2010_rsut_rlut_pr.jl` and `year2010_zcoarse.jl` includes global-mean
+  net TOA radiation (`rtmt`) again, which `son2010_cre_toa.jl` had.
+- The data loaders turn missing values into `NaN`, so the coverage masks cover them, such
+  as two points of GPCP precipitation in 2002.
+- A member that resumed from a checkpoint is compared over its whole run, not just the
+  part after the restart: `CalibrationTools.member_diagnostics_dir` returns the folder
+  with all the `output_XXXX` folders of the member instead of `output_active`.
+
 #### First instantaneous diagnostics match the starting state
 The first output of each instantaneous diagnostic of the atmosphere, the land, and the
 coupler is recomputed after the initial exchange or the restart, with

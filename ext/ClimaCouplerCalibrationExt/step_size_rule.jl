@@ -1,7 +1,3 @@
-import EnsembleKalmanProcesses as EKP
-import LinearAlgebra
-import Statistics
-
 """
     EffectiveEntriesController(effective_entries)
 

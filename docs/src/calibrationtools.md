@@ -93,7 +93,7 @@ nothing # hide
 A calibration's loss is built from the list of [`Observable`](@ref)s in its
 [`CalibrateConfig`](@ref). Each `[start, stop)` window is sliced ([`slice_window`](@ref))
 before `reduce` runs on both observations and model output. See
-`experiments/calibration/amip/config/year2010_rsut_rlut_pr.jl` for a complete example using
+`experiments/calibration/amip/year2010_rsut_rlut_pr.jl` for a complete example using
 these reductions and `effective_entries`.
 
 | `reduce`             | Output                                                              |
@@ -114,6 +114,11 @@ CalibrationTools.CalibrateConfig
 CalibrationTools.CalibrateConfig()
 CalibrationTools.Observable
 CalibrationTools.Observable()
+CalibrationTools.mean_pattern_seasonal_observables
+CalibrationTools.generate_observations
+CalibrationTools.add_workers
+CalibrationTools.calibrate
+CalibrationTools.plot_iteration
 CalibrationTools.slice_window
 CalibrationTools.time_mean
 CalibrationTools.remove_time_mean

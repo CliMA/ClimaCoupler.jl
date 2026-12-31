@@ -2,10 +2,22 @@
 # zonal-mean cloud radiative effects and global-mean net TOA radiation. Members start
 # 2010-07-01 (July and August are spinup) and end 2010-12-01.
 
-seasonal_zonal = seasonal_average ∘ zonal_average
-seasonal_global = seasonal_average ∘ global_mean
+using Dates: DateTime, Month
+# These load the calibration pipeline of CalibrationTools
+import CairoMakie
+import ClimaAtmos
+import ClimaCalibrate
+import EnsembleKalmanProcesses
+import GeoMakie
 
-const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
+import ClimaCoupler
+import ClimaCoupler: CalibrationTools
+import EnsembleKalmanProcesses.ParameterDistributions as PD
+
+seasonal_zonal = CalibrationTools.seasonal_average ∘ CalibrationTools.zonal_average
+seasonal_global = CalibrationTools.seasonal_average ∘ CalibrationTools.global_mean
+
+config = CalibrationTools.CalibrateConfig(;
     config_file = joinpath(
         pkgdir(ClimaCoupler),
         "config",
@@ -30,12 +42,11 @@ const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
         ),
     ],
     n_iterations = 4,
-    sample_date_ranges = [(DateTime(2010, 9, 1), DateTime(2010, 9, 1))],
-    covariance_date_ranges = [(DateTime(y, 9, 1), DateTime(y, 9, 1)) for y in 2001:2010],
-    extend = Month(3),
+    sample_date_ranges = [(DateTime(2010, 9, 1), DateTime(2010, 12, 1))],
+    covariance_date_ranges = [(DateTime(y, 9, 1), DateTime(y, 12, 1)) for y in 2001:2010],
     spinup = Month(2),
     output_dir = joinpath(pkgdir(ClimaCoupler), "amip_calibration_son2010_simple_atmos"),
-    priors = EKP.combine_distributions([
+    priors = PD.combine_distributions([
         PD.constrained_gaussian("precipitation_timescale", 1200, 400, 200, 5000),
         PD.constrained_gaussian(
             "supersaturation_precipitation_threshold",
@@ -49,3 +60,9 @@ const CALIBRATE_CONFIG = CalibrationTools.CalibrateConfig(;
         PD.constrained_gaussian("mixing_length_tke_l_inf", 200, 75, 20, 1000),
     ]),
 )
+
+if abspath(PROGRAM_FILE) == @__FILE__
+    CalibrationTools.generate_observations(config)
+    CalibrationTools.add_workers(config)
+    CalibrationTools.calibrate(config)
+end

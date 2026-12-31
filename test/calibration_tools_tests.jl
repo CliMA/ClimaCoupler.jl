@@ -89,6 +89,21 @@ push!(ClimaAnalysis.Var.ALTITUDE_NAMES, "height")
     )
 end
 
+@testset "Observables of a mean, pattern, and seasonal cycle" begin
+    observables = CalibrationTools.mean_pattern_seasonal_observables(
+        "rsut";
+        global_mean_sd = 12.6,
+        annual_pattern_fraction = 0.42,
+        seasonal_cycle_fraction = 0.1,
+        effective_entries = 29,
+    )
+    names = [o.name for o in observables]
+    @test names == ["rsut_global_mean", "rsut_annual_pattern", "rsut_seasonal_cycle"]
+    @test all(o -> o.field == "rsut" && o.effective_entries == 29, observables)
+    @test observables[1].noise_sd == 12.6
+    @test [o.model_error_fraction for o in observables[2:3]] == [0.42, 0.1]
+end
+
 @testset "Per-window primitive reductions" begin
     # 13 monthly means: November 2009 spinup plus December 2009 to November 2010.
     spinup_date = Dates.DateTime(2009, 11, 1)
@@ -221,27 +236,23 @@ end
     @test masked_out.data ≈ 2 .* global_part.data
 end
 
-if !isnothing(Base.find_package("ClimaCalibrate")) &&
-   !isnothing(Base.find_package("EnsembleKalmanProcesses"))
-    include(
-        joinpath(
-            pkgdir(ClimaCoupler),
-            "experiments",
-            "calibration",
-            "amip",
-            "step_size_rule.jl",
-        ),
-    )
-    include(
-        joinpath(
-            pkgdir(ClimaCoupler),
-            "experiments",
-            "calibration",
-            "amip",
-            "observations.jl",
-        ),
-    )
+# The pipeline is in ClimaCouplerCalibrationExt, which needs these packages
+if all(
+    pkg -> !isnothing(Base.find_package(pkg)),
+    ["ClimaAtmos", "ClimaCalibrate", "EnsembleKalmanProcesses"],
+)
+    import ClimaAtmos
+    import ClimaCalibrate
+    import ClimaCalibrate: ObservationRecipe, SampleBuilder
+    import EnsembleKalmanProcesses as EKP
     import EnsembleKalmanProcesses.ParameterDistributions as PD
+    const CalibrationExt = Base.get_extension(ClimaCoupler, :ClimaCouplerCalibrationExt)
+    import .CalibrationExt:
+        EffectiveEntriesController,
+        build_observation_vector,
+        effective_entries,
+        make_observation_vector,
+        model_error_covariance
 
     @testset "EffectiveEntriesController and model_error_covariance" begin
         start_date = Dates.DateTime(2009, 12, 1)
@@ -525,7 +536,19 @@ end
     @test config_dict["checkpoint_dt"] == "10days"
 
     @test CalibrationTools.member_diagnostics_dir(config_file, "member_001") ==
-          joinpath("member_001", config_dict["job_id"], "output_active")
+          joinpath("member_001", config_dict["job_id"])
+
+    # Overrides replace the settings of the configuration file, but not the member's dates
+    config_dict = CalibrationTools.member_config(
+        config_file;
+        start_date,
+        stop_date,
+        parameter_file = "parameters.toml",
+        output_dir = "member_001",
+        overrides = Dict("h_elem" => 4, "start_date" => "20000101"),
+    )
+    @test config_dict["h_elem"] == 4
+    @test config_dict["start_date"] == "20100901"
 
     # A start at noon, with a model configuration that has its own parameter file.
     noon = Dates.DateTime(2019, 12, 31, 12)
@@ -547,11 +570,13 @@ end
 
 Check the variable with the name `varname` that
 - the short name is the same as `varname`,
+- no value is missing,
 - the longitudes range between -180 and 180,
 - the dates are monthly.
 """
 function check_conventions(var, varname)
     @test ClimaAnalysis.short_name(var) == varname
+    @test !any(ismissing, var.data)
     lons = ClimaAnalysis.longitudes(var)
     @test all(lon -> -180.0 <= lon <= 180.0, lons)
     var_dates = ClimaAnalysis.dates(var)

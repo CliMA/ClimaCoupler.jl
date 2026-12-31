@@ -365,10 +365,11 @@ Parse command-line arguments using the provided `ArgParseSettings` object.
 parse_commandline(settings) = ArgParse.parse_args(ARGS, settings)
 
 """
-    get_coupler_config_dict(config_file)
+    get_coupler_config_dict(config_file; overrides = Dict{String, Any}())
 
 Read in the configuration file and job ID from the command line.
 A dictionary is constructed from the input configuration file and returned.
+The settings in `overrides` replace those of the configuration file.
 
 Since the atmosphere model also uses a configuration file, we read in the atmosphere
 configuration file specified in the coupler configuration file (if any), and overwrite
@@ -380,11 +381,12 @@ The order of priority for overwriting configuration options from lowest to highe
     3. Command line arguments provided to ClimaCoupler
     4. ClimaAtmos configuration file (if specified in coupler config file)
     5. ClimaCoupler configuration file
+    6. `overrides`
 
 # Returns
 - `config_dict`: A dictionary mapping configuration keys to the specified settings
 """
-function get_coupler_config_dict(config_file)
+function get_coupler_config_dict(config_file; overrides = Dict{String, Any}())
     # Get the coupler default configuration dictionary, overwritten by any command line arguments
     # Typically the command line arguments are only `config_file` and `job_id`
     coupler_default_cli = parse_commandline(argparse_settings())
@@ -394,8 +396,9 @@ function get_coupler_config_dict(config_file)
     coupler_default_cli["job_id"] =
         isnothing(job_id) ? splitext(basename(config_file))[1] : job_id
 
-    # Load the coupler config file into a dictionary
-    coupler_config_dict = YAML.load_file(config_file)
+    # Load the coupler config file into a dictionary, replacing the settings in `overrides`.
+    # They have to be in place before the component time steps are derived below.
+    coupler_config_dict = merge(YAML.load_file(config_file), overrides)
 
     # Get ClimaAtmos default configuration dictionary. If ClimaCouplerClimaAtmosExt is
     # not loaded or and the user has not defined `atmos_default_config_dict()`, an empty
